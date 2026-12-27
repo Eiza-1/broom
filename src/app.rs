@@ -438,35 +438,11 @@ impl App {
     }
 
     fn pill(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
         let beside = if self.plan.is_some() { 150.0 } else { 0.0 };
         let width = (ui.available_width() - beside).min(600.0);
-        let mut send = false;
-        egui::Frame::new().fill(Color32::WHITE).corner_radius(28).inner_margin(egui::Margin { left: 22, right: 7, top: 7, bottom: 7 }).show(ui, |ui| {
-            ui.set_width(width - 29.0);
-            ui.horizontal(|ui| {
-                ui.visuals_mut().override_text_color = Some(scene::INK);
-                ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(84, 104, 93));
-                ui.visuals_mut().text_cursor.stroke.color = scene::INK;
-                let edit = egui::TextEdit::singleline(&mut self.request)
-                    .hint_text("What shall we clean?")
-                    .font(egui::FontId::proportional(17.0))
-                    .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .min_size(egui::vec2(0.0, 40.0))
-                    .desired_width(ui.available_width() - 76.0);
-                let r = ui.add(edit);
-                if ctx.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
-                }
-                send = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let go = Button::new(RichText::new("Go").font(egui::FontId::new(17.0, scene::display())).color(scene::INK));
-                send |= ui.add_sized([68.0, 40.0], go.fill(scene::GLOVE).stroke(egui::Stroke::NONE).corner_radius(20)).clicked();
-            });
-        });
-        if send && !self.request.trim().is_empty() {
+        if request_box(ui, &mut self.request, width) && !self.request.trim().is_empty() {
             let text = std::mem::take(&mut self.request);
-            self.ask(&ctx, &text);
+            self.ask(&ui.ctx().clone(), &text);
         }
     }
 
@@ -1046,7 +1022,7 @@ impl App {
         if cfg!(windows) {
             ui.label("Freeing RAM asks Windows to take back memory that open programs aren't using. Nothing closes. Programs take back what they need, so the gain is temporary and they may feel slow for a moment.");
         ui.add_space(8.0);
-        ui.label("For old Windows versions and update leftovers, use Windows' own cleanup.");
+        ui.label("Broom clears update leftovers with Windows' own Disk Cleanup. If an old Windows version is still here, it's on the Clean page under \"Check before deleting\".");
         if ui.button("Open Windows storage settings").clicked() {
             sys::open("ms-settings:storagesense");
         }
@@ -1113,9 +1089,17 @@ impl App {
             ui.spacing_mut().item_spacing.y = 3.0;
             for (t, name) in TABS {
                 let here = self.tab == *t;
-                let text = RichText::new(*name).color(if here { scene::INK } else { Color32::WHITE });
-                let b = Button::new(text).fill(if here { scene::GLOVE } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE);
-                if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let (r, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::click());
+                row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, *name));
+                // Painted by hand so the highlight is instant and the text never shifts.
+                let fill = if here { scene::GLOVE } else if row.hovered() { scene::WALL } else { Color32::TRANSPARENT };
+                ui.painter().rect_filled(r, 9.0, fill);
+                if row.has_focus() {
+                    ui.painter().rect_stroke(r, 9.0, egui::Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+                }
+                let ink = if here { scene::INK } else { Color32::WHITE };
+                ui.painter().text(r.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, *name, egui::TextStyle::Button.resolve(ui.style()), ink);
+                if row.clicked() {
                     self.tab = *t;
                 }
             }
@@ -1168,6 +1152,35 @@ fn meter(ui: &mut Ui, used: u64, total: u64, track: Color32, fill: Color32) {
     let part = if total == 0 { 0.0 } else { (used as f32 / total as f32).clamp(0.0, 1.0) };
     ui.painter().rect_filled(r, 4.0, track);
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * part, r.height())), 4.0, fill);
+}
+
+/// The box you type a request into. True when Enter or Go was pressed.
+fn request_box(ui: &mut Ui, request: &mut String, width: f32) -> bool {
+    let mut send = false;
+    egui::Frame::new().fill(Color32::WHITE).corner_radius(28).inner_margin(egui::Margin { left: 22, right: 7, top: 7, bottom: 7 }).show(ui, |ui| {
+        ui.set_width(width - 29.0);
+        ui.horizontal(|ui| {
+            ui.visuals_mut().override_text_color = Some(scene::INK);
+            ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(84, 104, 93));
+            ui.visuals_mut().text_cursor.stroke.color = scene::INK;
+            let edit = egui::TextEdit::singleline(request)
+                .hint_text("What shall we clean?")
+                .font(egui::FontId::proportional(17.0))
+                .frame(egui::Frame::NONE)
+                .align(egui::Align2::LEFT_CENTER)
+                .min_size(egui::vec2(0.0, 40.0))
+                .desired_width(ui.available_width() - 76.0);
+            let r = ui.add(edit);
+            // Check this before taking focus back, which would hide that Enter was pressed.
+            send = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            let go = Button::new(RichText::new("Go").font(egui::FontId::new(17.0, scene::display())).color(scene::INK));
+            send |= ui.add_sized([68.0, 40.0], go.fill(scene::GLOVE).stroke(egui::Stroke::NONE).corner_radius(20)).clicked();
+        });
+    });
+    send
 }
 
 fn title_size(b: u64) -> RichText {
@@ -1303,5 +1316,31 @@ impl eframe::App for App {
         if self.confirm {
             self.confirm_dialog(&ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_sends_the_request() {
+        let ctx = egui::Context::default();
+        scene::setup(&ctx, true);
+        let mut text = String::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let mut sent = false;
+            let input = egui::RawInput { events, ..Default::default() };
+            ctx.run_ui(input, |ui| sent |= request_box(ui, &mut text, 600.0)).textures_delta.clear();
+            sent
+        };
+        let enter = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(vec![]);
+        for _ in 0..2 {
+            assert!(!frame(vec![egui::Event::Text("clear temp".into())]), "typing alone must not send");
+            assert!(frame(vec![enter()]), "Enter must send, every time");
+            frame(vec![]);
+        }
+        assert_eq!(text, "clear tempclear temp");
     }
 }
