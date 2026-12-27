@@ -5,7 +5,7 @@
 
 Frees disk space. Tell it what to clean, check the plan, then approve it.
 
-[Download](https://github.com/Eiza-1/broom/releases/latest) · [What you can say](#what-you-can-say) · [What it cleans](#what-it-cleans) · [Safety](#safety) · [Build it yourself](#build-it-yourself)
+[Website](https://eiza-1.github.io/broom/) · [Download](https://github.com/Eiza-1/broom/releases/latest) · [What you can say](#what-you-can-say) · [What it cleans](#what-it-cleans) · [Safety](#safety) · [Build it yourself](#build-it-yourself)
 
 <img src="assets/screenshot.png" width="720" alt="Broom's home screen: a box that asks what to clean, and the broom character beside piles of junk sized by the space they use">
 </div>

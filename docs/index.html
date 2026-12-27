@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broom: free up disk space on Windows, Mac and Linux</title>
+<meta name="description" content="Tell Broom what to clean, check the plan, then approve it. A free disk cleaner for Windows, macOS and Linux.">
+<link rel="canonical" href="https://eiza-1.github.io/broom/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://eiza-1.github.io/broom/">
+<meta property="og:title" content="Broom sweeps the junk off your computer">
+<meta property="og:description" content="Tell it what to clean, check the plan, then approve it. Free for Windows, macOS and Linux.">
+<meta property="og:image" content="https://eiza-1.github.io/broom/media/social.png">
+<meta property="og:image:alt" content="The Broom character standing beside piles of junk">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b6248">
+<link rel="icon" type="image/png" href="media/icon.png">
+<link rel="preload" href="media/Gabarito-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="room">
+  <nav aria-label="Main">
+    <a class="mark" href="#top" id="top">Broom</a>
+    <a href="#cleans">What it cleans</a>
+    <a href="#safety">Safety</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/Eiza-1/broom">GitHub</a>
+  </nav>
+  <div class="pitch">
+    <h1>Sweep the junk off your computer.</h1>
+    <p>Tell Broom what to clean. It shows you the plan, and nothing goes until you say so.</p>
+    <div id="get" aria-live="polite">
+      <a class="go" id="main-download" href="https://github.com/Eiza-1/broom/releases/latest">Download Broom</a>
+      <p class="fine" id="main-note">Free for Windows, macOS and Linux.</p>
+    </div>
+    <p class="others">
+      <a data-os="windows" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-setup.exe">Windows</a>
+      <a data-os="mac" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-macos.zip">Mac</a>
+      <a data-os="linux" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-linux-x64.tar.gz">Linux</a>
+    </p>
+  </div>
+  <div class="stage" id="stage">
+    <svg id="broom" viewBox="0 0 551 347" role="img" aria-label="The Broom character">
+      <image href="media/character.png" width="551" height="347"/>
+      <g id="eyes"><path d="M220 70 214 104M336 70 330 104"/></g>
+      <g id="happy"><path d="M190 105 217 70 244 105M306 105 333 70 360 105"/></g>
+    </svg>
+    <div class="piles">
+<button class="pile sys" style="--s:1.0" data-gb="5.7" data-name="System" aria-label="Sweep System, 5.7 GB"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 130.5 L10.0 115.5 L15.0 101.4 L20.0 88.8 L25.0 78.2 L30.0 68.5 L35.0 57.5 L40.0 44.8 L45.0 32.9 L50.0 25.2 L55.0 22.7 L60.0 22.5 L65.0 20.9 L70.0 16.6 L75.0 12.3 L80.0 10.9 L85.0 12.6 L90.0 13.4 L95.0 9.7 L100.0 2.0 L105.0 -5.1 L110.0 -6.8 L115.0 -2.9 L120.0 3.2 L125.0 7.5 L130.0 10.2 L135.0 14.2 L140.0 22.2 L145.0 33.1 L150.0 43.0 L155.0 49.2 L160.0 52.7 L165.0 56.9 L170.0 64.5 L175.0 75.2 L180.0 87.0 L185.0 99.0 L190.0 112.4 L195.0 128.5 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="25.0" cy="133.4" r="2.6"/><circle cx="117.7" cy="72.9" r="4.0"/><circle cx="60.4" cy="132.6" r="5.4"/><circle cx="153.1" cy="105.3" r="2.6"/><circle cx="95.8" cy="46.3" r="4.0"/><circle cx="38.5" cy="122.1" r="5.4"/><circle cx="131.2" cy="71.8" r="2.6"/><circle cx="73.9" cy="124.3" r="4.0"/><circle cx="166.6" cy="111.4" r="5.4"/><circle cx="109.3" cy="40.0" r="2.6"/><circle cx="52.0" cy="110.0" r="4.0"/><circle cx="144.7" cy="75.1" r="5.4"/><circle cx="87.4" cy="115.9" r="2.6"/><circle cx="30.1" cy="111.0" r="4.0"/><circle cx="122.8" cy="38.1" r="5.4"/><circle cx="65.5" cy="98.0" r="2.6"/></g></svg><span>System</span><b>5.7 GB</b></button>
+<button class="pile app" style="--s:0.92" data-gb="4.8" data-name="Apps" aria-label="Sweep Apps, 4.8 GB"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.7 L10.0 112.8 L15.0 97.6 L20.0 85.0 L25.0 74.7 L30.0 64.9 L35.0 54.7 L40.0 45.6 L45.0 39.9 L50.0 38.0 L55.0 36.9 L60.0 32.6 L65.0 24.0 L70.0 14.2 L75.0 7.3 L80.0 4.5 L85.0 3.0 L90.0 -0.3 L95.0 -5.6 L100.0 -8.8 L105.0 -6.1 L110.0 1.9 L115.0 10.9 L120.0 16.2 L125.0 17.2 L130.0 17.3 L135.0 20.3 L140.0 26.1 L145.0 31.8 L150.0 35.1 L155.0 37.1 L160.0 41.4 L165.0 50.3 L170.0 62.9 L175.0 76.4 L180.0 88.9 L185.0 100.9 L190.0 114.3 L195.0 129.9 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><rect x="77.9" y="111.0" width="5.2" height="5.2" rx="1"/><rect x="169.2" y="109.1" width="8.0" height="8.0" rx="1"/><rect x="110.5" y="124.5" width="10.8" height="10.8" rx="1"/><rect x="56.0" y="95.8" width="5.2" height="5.2" rx="1"/><rect x="147.3" y="69.4" width="8.0" height="8.0" rx="1"/><rect x="88.6" y="99.8" width="10.8" height="10.8" rx="1"/><rect x="34.1" y="95.5" width="5.2" height="5.2" rx="1"/><rect x="125.4" y="120.8" width="8.0" height="8.0" rx="1"/><rect x="66.7" y="80.7" width="10.8" height="10.8" rx="1"/><rect x="162.2" y="83.0" width="5.2" height="5.2" rx="1"/><rect x="103.5" y="94.3" width="8.0" height="8.0" rx="1"/><rect x="44.8" y="74.2" width="10.8" height="10.8" rx="1"/><rect x="140.3" y="119.1" width="5.2" height="5.2" rx="1"/><rect x="81.6" y="71.3" width="8.0" height="8.0" rx="1"/><rect x="22.9" y="87.3" width="10.8" height="10.8" rx="1"/><rect x="118.4" y="91.0" width="5.2" height="5.2" rx="1"/></g></svg><span>Apps</span><b>4.8 GB</b></button>
+<button class="pile dev" style="--s:0.63" data-gb="2.3" data-name="Dev caches" aria-label="Sweep Dev caches, 2.3 GB"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 128.5 L10.0 112.1 L15.0 99.4 L20.0 89.6 L25.0 80.5 L30.0 70.4 L35.0 59.8 L40.0 51.0 L45.0 44.5 L50.0 38.6 L55.0 30.2 L60.0 19.0 L65.0 8.2 L70.0 2.3 L75.0 2.4 L80.0 5.2 L85.0 6.5 L90.0 5.0 L95.0 3.4 L100.0 5.1 L105.0 10.0 L110.0 14.3 L115.0 14.1 L120.0 9.6 L125.0 5.2 L130.0 5.5 L135.0 11.0 L140.0 18.6 L145.0 25.1 L150.0 30.3 L155.0 36.9 L160.0 47.1 L165.0 59.8 L170.0 72.0 L175.0 82.0 L180.0 90.7 L185.0 100.7 L190.0 113.6 L195.0 129.4 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="136.0" cy="117.0" r="2.6"/><circle cx="78.7" cy="74.1" r="4.0"/><circle cx="171.4" cy="139.9" r="5.4"/><circle cx="114.1" cy="89.0" r="2.6"/><circle cx="56.8" cy="65.5" r="4.0"/><circle cx="149.5" cy="116.1" r="5.4"/><circle cx="92.2" cy="63.9" r="2.6"/><circle cx="34.9" cy="134.1" r="4.0"/><circle cx="127.6" cy="86.0" r="5.4"/><circle cx="70.3" cy="48.8" r="2.6"/><circle cx="163.0" cy="118.7" r="4.0"/><circle cx="105.7" cy="56.7" r="5.4"/><circle cx="48.4" cy="124.6" r="2.6"/><circle cx="141.1" cy="86.6" r="4.0"/><circle cx="83.8" cy="35.1" r="5.4"/><circle cx="26.5" cy="122.9" r="2.6"/></g></svg><span>Dev caches</span><b>2.3 GB</b></button>
+<button class="pile prj" style="--s:1.58" data-gb="14.3" data-name="Projects" aria-label="Sweep Projects, 14.3 GB"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.7 L10.0 115.3 L15.0 103.4 L20.0 91.7 L25.0 78.6 L30.0 64.8 L35.0 52.7 L40.0 44.1 L45.0 37.9 L50.0 31.3 L55.0 23.4 L60.0 16.6 L65.0 14.0 L70.0 16.0 L75.0 19.2 L80.0 18.7 L85.0 13.2 L90.0 6.0 L95.0 1.6 L100.0 1.2 L105.0 2.2 L110.0 0.9 L115.0 -2.4 L120.0 -3.9 L125.0 0.2 L130.0 9.8 L135.0 20.9 L140.0 28.9 L145.0 33.5 L150.0 37.4 L155.0 43.7 L160.0 52.4 L165.0 61.2 L170.0 68.4 L175.0 75.2 L180.0 84.2 L185.0 96.9 L190.0 112.4 L195.0 129.3 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><rect x="38.9" y="122.5" width="5.2" height="5.2" rx="1"/><rect x="130.2" y="75.8" width="8.0" height="8.0" rx="1"/><rect x="71.5" y="125.1" width="10.8" height="10.8" rx="1"/><rect x="167.0" y="115.3" width="5.2" height="5.2" rx="1"/><rect x="108.3" y="43.7" width="8.0" height="8.0" rx="1"/><rect x="49.6" y="108.8" width="10.8" height="10.8" rx="1"/><rect x="145.1" y="80.5" width="5.2" height="5.2" rx="1"/><rect x="86.4" y="118.6" width="8.0" height="8.0" rx="1"/><rect x="27.7" y="106.3" width="10.8" height="10.8" rx="1"/><rect x="123.2" y="43.8" width="5.2" height="5.2" rx="1"/><rect x="64.5" y="99.2" width="8.0" height="8.0" rx="1"/><rect x="155.8" y="86.0" width="10.8" height="10.8" rx="1"/><rect x="101.3" y="112.8" width="5.2" height="5.2" rx="1"/><rect x="42.6" y="91.4" width="8.0" height="8.0" rx="1"/><rect x="133.9" y="44.8" width="10.8" height="10.8" rx="1"/><rect x="79.4" y="90.3" width="5.2" height="5.2" rx="1"/></g></svg><span>Projects</span><b>14.3 GB</b></button>
+<button class="pile chk" style="--s:0.87" data-gb="4.3" data-name="To check" aria-label="Sweep To check, 4.3 GB"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.6 L10.0 114.1 L15.0 99.9 L20.0 85.5 L25.0 71.7 L30.0 60.7 L35.0 54.0 L40.0 50.1 L45.0 45.7 L50.0 39.0 L55.0 31.3 L60.0 25.6 L65.0 22.9 L70.0 20.5 L75.0 14.9 L80.0 5.5 L85.0 -3.9 L90.0 -8.5 L95.0 -6.6 L100.0 -1.6 L105.0 2.1 L110.0 3.1 L115.0 4.1 L120.0 8.5 L125.0 16.4 L130.0 23.9 L135.0 27.3 L140.0 26.7 L145.0 25.9 L150.0 29.0 L155.0 36.5 L160.0 46.0 L165.0 54.9 L170.0 63.3 L175.0 73.3 L180.0 86.1 L185.0 100.8 L190.0 115.7 L195.0 130.7 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="97.0" cy="112.1" r="2.6"/><circle cx="39.7" cy="99.4" r="4.0"/><circle cx="132.4" cy="131.6" r="5.4"/><circle cx="75.1" cy="91.6" r="2.6"/><circle cx="167.8" cy="93.9" r="4.0"/><circle cx="110.5" cy="105.6" r="5.4"/><circle cx="53.2" cy="82.4" r="2.6"/><circle cx="145.9" cy="128.2" r="4.0"/><circle cx="88.6" cy="81.6" r="5.4"/><circle cx="31.3" cy="91.4" r="2.6"/><circle cx="124.0" cy="101.0" r="4.0"/><circle cx="66.7" cy="66.7" r="5.4"/><circle cx="159.4" cy="127.6" r="2.6"/><circle cx="102.1" cy="73.7" r="4.0"/><circle cx="44.8" cy="68.0" r="5.4"/><circle cx="137.5" cy="99.3" r="2.6"/></g></svg><span>To check</span><b>4.3 GB</b></button>
+    </div>
+  </div>
+</header>
+<div class="floor">
+  <p id="told" role="status">These piles came from one real PC. Click one to sweep it.</p>
+  <button id="again" hidden>Put the junk back</button>
+</div>
+
+<main>
+  <section class="say">
+    <div>
+      <h2>Just tell it what you want</h2>
+      <p>Type a request and Broom works out the plan. It runs on your computer with fixed rules, so it sends nothing over the internet. If it doesn't understand you, it does nothing.</p>
+      <dl>
+        <div><dt>clear temp</dt><dd>Clears temporary files</dd></div>
+        <div><dt>clean my rust projects</dt><dd>Clears old build folders and Cargo downloads</dd></div>
+        <div><dt>clean everything except chrome</dt><dd>Does a full clean and leaves Chrome alone</dd></div>
+        <div><dt>find duplicates</dt><dd>Lists exact copies for you to choose from</dd></div>
+        <div><dt>call me Boss</dt><dd>Changes what it calls you</dd></div>
+      </dl>
+    </div>
+    <img src="media/screenshot.png" width="980" height="751" loading="lazy" alt="Broom's home screen on Windows: a box that asks what to clean, and the character beside piles of junk sized by the space they use">
+  </section>
+
+  <section id="cleans">
+    <h2>What it cleans</h2>
+    <ul class="kinds">
+<li class="sys"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 130.5 L10.0 115.5 L15.0 101.4 L20.0 88.8 L25.0 78.2 L30.0 68.5 L35.0 57.5 L40.0 44.8 L45.0 32.9 L50.0 25.2 L55.0 22.7 L60.0 22.5 L65.0 20.9 L70.0 16.6 L75.0 12.3 L80.0 10.9 L85.0 12.6 L90.0 13.4 L95.0 9.7 L100.0 2.0 L105.0 -5.1 L110.0 -6.8 L115.0 -2.9 L120.0 3.2 L125.0 7.5 L130.0 10.2 L135.0 14.2 L140.0 22.2 L145.0 33.1 L150.0 43.0 L155.0 49.2 L160.0 52.7 L165.0 56.9 L170.0 64.5 L175.0 75.2 L180.0 87.0 L185.0 99.0 L190.0 112.4 L195.0 128.5 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="25.0" cy="133.4" r="2.6"/><circle cx="117.7" cy="72.9" r="4.0"/><circle cx="60.4" cy="132.6" r="5.4"/><circle cx="153.1" cy="105.3" r="2.6"/><circle cx="95.8" cy="46.3" r="4.0"/><circle cx="38.5" cy="122.1" r="5.4"/><circle cx="131.2" cy="71.8" r="2.6"/><circle cx="73.9" cy="124.3" r="4.0"/><circle cx="166.6" cy="111.4" r="5.4"/><circle cx="109.3" cy="40.0" r="2.6"/><circle cx="52.0" cy="110.0" r="4.0"/><circle cx="144.7" cy="75.1" r="5.4"/><circle cx="87.4" cy="115.9" r="2.6"/><circle cx="30.1" cy="111.0" r="4.0"/><circle cx="122.8" cy="38.1" r="5.4"/><circle cx="65.5" cy="98.0" r="2.6"/></g></svg><div><h3>System</h3><p>Temporary files, thumbnails and crash reports. On Windows, also update downloads and the safe parts of Disk Cleanup.</p></div></li>
+<li class="app"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.7 L10.0 112.8 L15.0 97.6 L20.0 85.0 L25.0 74.7 L30.0 64.9 L35.0 54.7 L40.0 45.6 L45.0 39.9 L50.0 38.0 L55.0 36.9 L60.0 32.6 L65.0 24.0 L70.0 14.2 L75.0 7.3 L80.0 4.5 L85.0 3.0 L90.0 -0.3 L95.0 -5.6 L100.0 -8.8 L105.0 -6.1 L110.0 1.9 L115.0 10.9 L120.0 16.2 L125.0 17.2 L130.0 17.3 L135.0 20.3 L140.0 26.1 L145.0 31.8 L150.0 35.1 L155.0 37.1 L160.0 41.4 L165.0 50.3 L170.0 62.9 L175.0 76.4 L180.0 88.9 L185.0 100.9 L190.0 114.3 L195.0 129.9 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><rect x="77.9" y="111.0" width="5.2" height="5.2" rx="1"/><rect x="169.2" y="109.1" width="8.0" height="8.0" rx="1"/><rect x="110.5" y="124.5" width="10.8" height="10.8" rx="1"/><rect x="56.0" y="95.8" width="5.2" height="5.2" rx="1"/><rect x="147.3" y="69.4" width="8.0" height="8.0" rx="1"/><rect x="88.6" y="99.8" width="10.8" height="10.8" rx="1"/><rect x="34.1" y="95.5" width="5.2" height="5.2" rx="1"/><rect x="125.4" y="120.8" width="8.0" height="8.0" rx="1"/><rect x="66.7" y="80.7" width="10.8" height="10.8" rx="1"/><rect x="162.2" y="83.0" width="5.2" height="5.2" rx="1"/><rect x="103.5" y="94.3" width="8.0" height="8.0" rx="1"/><rect x="44.8" y="74.2" width="10.8" height="10.8" rx="1"/><rect x="140.3" y="119.1" width="5.2" height="5.2" rx="1"/><rect x="81.6" y="71.3" width="8.0" height="8.0" rx="1"/><rect x="22.9" y="87.3" width="10.8" height="10.8" rx="1"/><rect x="118.4" y="91.0" width="5.2" height="5.2" rx="1"/></g></svg><div><h3>Browsers and apps</h3><p>Chrome, Edge, Brave, Firefox, VS Code, Cursor, Discord, Slack and others. Only their caches, never your logins or history.</p></div></li>
+<li class="dev"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 128.5 L10.0 112.1 L15.0 99.4 L20.0 89.6 L25.0 80.5 L30.0 70.4 L35.0 59.8 L40.0 51.0 L45.0 44.5 L50.0 38.6 L55.0 30.2 L60.0 19.0 L65.0 8.2 L70.0 2.3 L75.0 2.4 L80.0 5.2 L85.0 6.5 L90.0 5.0 L95.0 3.4 L100.0 5.1 L105.0 10.0 L110.0 14.3 L115.0 14.1 L120.0 9.6 L125.0 5.2 L130.0 5.5 L135.0 11.0 L140.0 18.6 L145.0 25.1 L150.0 30.3 L155.0 36.9 L160.0 47.1 L165.0 59.8 L170.0 72.0 L175.0 82.0 L180.0 90.7 L185.0 100.7 L190.0 113.6 L195.0 129.4 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="136.0" cy="117.0" r="2.6"/><circle cx="78.7" cy="74.1" r="4.0"/><circle cx="171.4" cy="139.9" r="5.4"/><circle cx="114.1" cy="89.0" r="2.6"/><circle cx="56.8" cy="65.5" r="4.0"/><circle cx="149.5" cy="116.1" r="5.4"/><circle cx="92.2" cy="63.9" r="2.6"/><circle cx="34.9" cy="134.1" r="4.0"/><circle cx="127.6" cy="86.0" r="5.4"/><circle cx="70.3" cy="48.8" r="2.6"/><circle cx="163.0" cy="118.7" r="4.0"/><circle cx="105.7" cy="56.7" r="5.4"/><circle cx="48.4" cy="124.6" r="2.6"/><circle cx="141.1" cy="86.6" r="4.0"/><circle cx="83.8" cy="35.1" r="5.4"/><circle cx="26.5" cy="122.9" r="2.6"/></g></svg><div><h3>Developer caches</h3><p>Cargo, npm, pnpm, Yarn, pip, uv, Go, Gradle, Android, Xcode, Electron, NuGet and Docker leftovers.</p></div></li>
+<li class="prj"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.7 L10.0 115.3 L15.0 103.4 L20.0 91.7 L25.0 78.6 L30.0 64.8 L35.0 52.7 L40.0 44.1 L45.0 37.9 L50.0 31.3 L55.0 23.4 L60.0 16.6 L65.0 14.0 L70.0 16.0 L75.0 19.2 L80.0 18.7 L85.0 13.2 L90.0 6.0 L95.0 1.6 L100.0 1.2 L105.0 2.2 L110.0 0.9 L115.0 -2.4 L120.0 -3.9 L125.0 0.2 L130.0 9.8 L135.0 20.9 L140.0 28.9 L145.0 33.5 L150.0 37.4 L155.0 43.7 L160.0 52.4 L165.0 61.2 L170.0 68.4 L175.0 75.2 L180.0 84.2 L185.0 96.9 L190.0 112.4 L195.0 129.3 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><rect x="38.9" y="122.5" width="5.2" height="5.2" rx="1"/><rect x="130.2" y="75.8" width="8.0" height="8.0" rx="1"/><rect x="71.5" y="125.1" width="10.8" height="10.8" rx="1"/><rect x="167.0" y="115.3" width="5.2" height="5.2" rx="1"/><rect x="108.3" y="43.7" width="8.0" height="8.0" rx="1"/><rect x="49.6" y="108.8" width="10.8" height="10.8" rx="1"/><rect x="145.1" y="80.5" width="5.2" height="5.2" rx="1"/><rect x="86.4" y="118.6" width="8.0" height="8.0" rx="1"/><rect x="27.7" y="106.3" width="10.8" height="10.8" rx="1"/><rect x="123.2" y="43.8" width="5.2" height="5.2" rx="1"/><rect x="64.5" y="99.2" width="8.0" height="8.0" rx="1"/><rect x="155.8" y="86.0" width="10.8" height="10.8" rx="1"/><rect x="101.3" y="112.8" width="5.2" height="5.2" rx="1"/><rect x="42.6" y="91.4" width="8.0" height="8.0" rx="1"/><rect x="133.9" y="44.8" width="10.8" height="10.8" rx="1"/><rect x="79.4" y="90.3" width="5.2" height="5.2" rx="1"/></g></svg><div><h3>Your projects</h3><p><code>target</code>, <code>node_modules</code>, <code>.venv</code>, <code>dist</code> and <code>.next</code>, in projects you haven't touched for 14 days. Installers are saved first.</p></div></li>
+<li class="chk"><svg viewBox="0 0 200 150" aria-hidden="true"><path d="M0.0 150.0 L5.0 129.6 L10.0 114.1 L15.0 99.9 L20.0 85.5 L25.0 71.7 L30.0 60.7 L35.0 54.0 L40.0 50.1 L45.0 45.7 L50.0 39.0 L55.0 31.3 L60.0 25.6 L65.0 22.9 L70.0 20.5 L75.0 14.9 L80.0 5.5 L85.0 -3.9 L90.0 -8.5 L95.0 -6.6 L100.0 -1.6 L105.0 2.1 L110.0 3.1 L115.0 4.1 L120.0 8.5 L125.0 16.4 L130.0 23.9 L135.0 27.3 L140.0 26.7 L145.0 25.9 L150.0 29.0 L155.0 36.5 L160.0 46.0 L165.0 54.9 L170.0 63.3 L175.0 73.3 L180.0 86.1 L185.0 100.8 L190.0 115.7 L195.0 130.7 L200.0 150.0 L200 150 L0 150Z"/><g class="speck"><circle cx="97.0" cy="112.1" r="2.6"/><circle cx="39.7" cy="99.4" r="4.0"/><circle cx="132.4" cy="131.6" r="5.4"/><circle cx="75.1" cy="91.6" r="2.6"/><circle cx="167.8" cy="93.9" r="4.0"/><circle cx="110.5" cy="105.6" r="5.4"/><circle cx="53.2" cy="82.4" r="2.6"/><circle cx="145.9" cy="128.2" r="4.0"/><circle cx="88.6" cy="81.6" r="5.4"/><circle cx="31.3" cy="91.4" r="2.6"/><circle cx="124.0" cy="101.0" r="4.0"/><circle cx="66.7" cy="66.7" r="5.4"/><circle cx="159.4" cy="127.6" r="2.6"/><circle cx="102.1" cy="73.7" r="4.0"/><circle cx="44.8" cy="68.0" r="5.4"/><circle cx="137.5" cy="99.3" r="2.6"/></g></svg><div><h3>Check before deleting</h3><p>Recycle Bin, AI models, test browsers and the old Windows version an upgrade leaves behind. Listed for you, never ticked.</p></div></li>
+    </ul>
+    <div class="more">
+      <div><h3>Finds files you may not need</h3><p>Duplicates, blurry photos, old screenshots, old videos, and anything over 1 GB.</p></div>
+      <div><h3>Holds what you're unsure about</h3><p>Quarantine keeps a file for 30 days, so you can put it back if something breaks.</p></div>
+      <div><h3>Does more on Windows</h3><p>Unused apps, leftovers after an uninstall, preinstalled extras, freeing RAM and a weekly clean.</p></div>
+    </div>
+  </section>
+
+  <section id="safety" class="wall">
+    <h2>Careful with your things</h2>
+    <ul>
+      <li>You approve every plan before anything is deleted. The optional weekly clean is the one exception, and it's off until you turn it on.</li>
+      <li>Photos and other files you pick go to the Recycle Bin or quarantine, where you can get them back.</li>
+      <li>Projects you've worked on recently are never ticked for you.</li>
+      <li>Your Downloads folder is never part of a clean.</li>
+      <li>Open apps are skipped.</li>
+      <li>Every version runs a real clean on Windows, Linux and macOS before release, then checks that personal files survived.</li>
+    </ul>
+    <p>Caches and build folders are deleted for good, so read the plan before you approve it.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install it</h2>
+    <div class="systems">
+      <article data-os="windows">
+        <h3>Windows</h3>
+        <p>Windows 10 and 11, 64-bit</p>
+        <ol><li>Run the setup file. It doesn't need administrator rights.</li><li>If Windows shows a warning, choose More info, then Run anyway.</li><li>Open Broom from the Start menu.</li></ol>
+        <a class="go" data-os="windows" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-setup.exe">Download for Windows</a>
+      </article>
+      <article data-os="mac">
+        <h3>Mac</h3>
+        <p>Apple silicon and Intel</p>
+        <ol><li>Unzip the file and move Broom to Applications.</li><li>Open it. macOS will block it the first time.</li><li>Allow it in System Settings, under Privacy &amp; Security.</li></ol>
+        <a class="go" data-os="mac" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-macos.zip">Download for Mac</a>
+      </article>
+      <article data-os="linux">
+        <h3>Linux</h3>
+        <p>64-bit Intel or AMD</p>
+        <ol><li>Unpack the file.</li><li>Run <code>./install.sh</code> in the folder. It installs for your account only.</li><li>Open Broom from your app menu.</li></ol>
+        <a class="go" data-os="linux" href="https://github.com/Eiza-1/broom/releases/download/v0.1.1/Broom-0.1.1-linux-x64.tar.gz">Download for Linux</a>
+      </article>
+    </div>
+    <div class="why">
+      <h3>Why does my computer warn me?</h3>
+      <p>Broom is new and isn't code-signed, so Windows and macOS don't recognise it yet. On some PCs, Smart App Control blocks it completely. Don't turn that off just for Broom, because some versions of Windows can't turn it back on without a reset. The code is open, so you can <a href="https://github.com/Eiza-1/broom">read it or build it yourself</a>.</p>
+      <p>The Mac and Linux versions pass the same automated tests, but they've had less hands-on use than the Windows one.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/Eiza-1/broom/releases">All versions</a> <a href="https://github.com/Eiza-1/broom/issues">Report a problem</a> <a href="https://github.com/Eiza-1/broom/blob/main/LICENSE">License</a> <a href="https://github.com/Eiza-1/broom/tree/main/assets/fonts">Font licenses</a></p>
+  <p>Built by <a href="https://github.com/Eiza-1" target="_blank" rel="noopener noreferrer">Eiza™</a></p>
+</footer>
+<script src="platform.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
