@@ -217,9 +217,10 @@ mod tests {
     use super::*;
 
     fn sandbox(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("broom-test-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join("broom-tests").join(format!("{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
+        assert!(is_safe_root(&d), "the guard would refuse this folder, so the test would prove nothing");
         d
     }
 
@@ -266,7 +267,8 @@ mod tests {
         fs::create_dir_all(d.join("outside")).unwrap();
         fs::write(d.join("outside/precious"), "x").unwrap();
         std::os::unix::fs::symlink(d.join("outside"), d.join("inside/l")).unwrap();
-        assert_eq!(clean(&d.join("inside"), &Rule::default()).files, 0);
+        fs::write(d.join("inside/junk"), "x").unwrap();
+        assert_eq!(clean(&d.join("inside"), &Rule::default()).files, 1);
         assert!(d.join("outside/precious").exists());
         fs::remove_dir_all(d).unwrap();
     }
@@ -286,7 +288,8 @@ mod tests {
             .output()
             .unwrap();
         assert!(ok.status.success());
-        assert_eq!(clean(&inside, &Rule::default()).files, 0);
+        fs::write(inside.join("junk"), "x").unwrap();
+        assert_eq!(clean(&inside, &Rule::default()).files, 1);
         assert!(outside.join("precious").exists());
         fs::remove_dir(inside.join("j")).unwrap();
         fs::remove_dir_all(d).unwrap();
