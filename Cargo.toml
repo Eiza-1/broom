@@ -1,0 +1,40 @@
+[package]
+name = "broom"
+version = "0.1.0"
+edition = "2024"
+description = "Frees disk space: tell it what to clean, check the plan, then approve it"
+license = "MIT"
+repository = "https://github.com/Eiza-1/broom"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+rayon = "1"
+sha2 = "0.10"
+trash = "5"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+winreg = "0.55"
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["x11", "wayland"] }
+sysinfo = "0.36"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+panic = "abort"
+strip = true
+
+# Photo decoding is unusably slow without this.
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2

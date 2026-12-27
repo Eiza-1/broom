@@ -1,0 +1,64 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --locked
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
+      - name: Package for Windows
+        if: runner.os == 'Windows'
+        run: MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe" bash installer/build.sh && rm dist/Broom.exe
+      - name: Package for Linux
+        if: runner.os == 'Linux'
+        run: bash installer/linux.sh
+      - name: Package for macOS
+        if: runner.os == 'macOS'
+        run: bash installer/macos.sh
+      - name: Scan without deleting
+        run: |
+          bin=target/release/broom
+          [ -f "$bin" ] || bin=target/aarch64-apple-darwin/release/broom
+          "$bin" --scan > scan.txt
+          cat scan.txt
+          test -s scan.txt
+      - name: Clean this machine for real and check what survived
+        timeout-minutes: 10
+        run: bash tests/real-clean.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Broom ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
