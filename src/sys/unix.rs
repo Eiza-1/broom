@@ -7,6 +7,10 @@ pub fn hidden(program: &str) -> Command {
     Command::new(program)
 }
 
+pub fn reduce_motion() -> bool {
+    false
+}
+
 /// Broom only cleans the user's own folders here, so it never needs root.
 pub fn is_admin() -> bool {
     true

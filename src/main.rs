@@ -10,6 +10,7 @@ mod disk;
 mod projects;
 mod quarantine;
 mod review;
+mod scene;
 mod sys;
 mod targets;
 

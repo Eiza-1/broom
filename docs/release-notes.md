@@ -3,6 +3,7 @@ First release of Broom, an app that frees disk space and asks before it deletes.
 **Highlights**
 
 - Type what you want, such as "clear temp", "clean my Rust projects" or "clean everything except Chrome". Broom shows a plan and waits for your approval
+- See your junk as piles on the floor, sized by the space they use. Click one to open it
 - Clears system temporary files, browser and app caches, and developer caches, including Docker, npm, pnpm, pip, Gradle, Go and Xcode
 - Clears build folders only in projects untouched for 14 days (you can change this), and saves installers first
 - Finds duplicate files, blurry photos, old screenshots, and old photos and videos

@@ -94,6 +94,13 @@ pub fn set_weekly(on: bool) -> bool {
     c.output().is_ok_and(|o| o.status.success())
 }
 
+/// True when the user has turned off animations in Windows.
+pub fn reduce_motion() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+    let mut on = 1i32;
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) != 0 && on == 0 }
+}
+
 pub fn is_admin() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }

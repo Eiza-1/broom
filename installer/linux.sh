@@ -7,7 +7,7 @@ name="Broom-$version-linux-x64"
 cargo build --release --locked
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
-cp target/release/broom LICENSE "dist/$name/"
+cp target/release/broom LICENSE assets/fonts/*-OFL.txt "dist/$name/"
 cp assets/icon.png "dist/$name/broom.png"
 cat > "dist/$name/install.sh" <<'EOF'
 #!/bin/sh

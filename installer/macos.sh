@@ -12,6 +12,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist/icon.iconset
 lipo -create -output "$app/Contents/MacOS/broom" target/{aarch64,x86_64}-apple-darwin/release/broom
 for s in 16 32 128 256; do sips -z $s $s assets/icon.png --out "dist/icon.iconset/icon_${s}x${s}.png" > /dev/null; done
 iconutil -c icns dist/icon.iconset -o "$app/Contents/Resources/icon.icns"
+cp assets/fonts/*-OFL.txt "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

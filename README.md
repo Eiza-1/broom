@@ -7,7 +7,7 @@ Frees disk space. Tell it what to clean, check the plan, then approve it.
 
 [Download](https://github.com/Eiza-1/broom/releases/latest) · [What you can say](#what-you-can-say) · [What it cleans](#what-it-cleans) · [Safety](#safety) · [Build it yourself](#build-it-yourself)
 
-<img src="assets/screenshot.png" width="620" alt="Broom's home screen, with a greeting and a box that asks what to clean">
+<img src="assets/screenshot.png" width="720" alt="Broom's home screen: a box that asks what to clean, and the broom character beside piles of junk sized by the space they use">
 </div>
 
 ## Install
@@ -82,3 +82,5 @@ bash installer/build.sh   # or linux.sh, macos.sh
 ## Help
 
 [Report a problem](https://github.com/Eiza-1/broom/issues) · [License](LICENSE)
+
+The fonts are [Gabarito](https://github.com/naipefoundry/gabarito) and [Figtree](https://github.com/erikdkennedy/figtree), under the SIL Open Font License.

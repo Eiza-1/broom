@@ -4,6 +4,7 @@ use crate::command::{self, Reply, Tool};
 use crate::quarantine::{self, Entry, Quarantine};
 use crate::config::{self, Settings, APP_NAME, BUILDER_NAME, BUILDER_URL};
 use crate::review::{self, Found};
+use crate::scene::{self, Character, Mood};
 use crate::targets::{self, GROUPS, Item, Special};
 use crate::{disk, projects, sys};
 use eframe::egui::{self, Align, Button, Color32, Layout, RichText, Ui};
@@ -69,6 +70,13 @@ struct App {
     confirm: bool,
     admin: bool,
     weekly: bool,
+    character: Character,
+    pleased_until: Option<Instant>,
+    /// How far across the floor the character is, and which way it is going.
+    walk: f32,
+    heading: f32,
+    /// A pile the user clicked, to open on the Clean page.
+    open_group: Option<usize>,
     disk: (u64, u64),
     ram: (u64, u64),
     polled: Instant,
@@ -103,14 +111,18 @@ struct App {
 /// `said` is a request carried over from a window that restarted as administrator.
 pub fn run(said: Option<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([780.0, 720.0]).with_min_inner_size([620.0, 480.0]).with_icon(icon()),
+        viewport: egui::ViewportBuilder::default().with_inner_size([980.0, 720.0]).with_min_inner_size([800.0, 560.0]).with_icon(icon()),
         ..Default::default()
     };
     eframe::run_native(
         APP_NAME,
         options,
         Box::new(|cc| {
-            style(&cc.egui_ctx);
+            let still = sys::reduce_motion();
+            scene::setup(&cc.egui_ctx, still);
+            let art = eframe::icon_data::from_png_bytes(include_bytes!("../assets/character.png")).unwrap_or_default();
+            let art = egui::ColorImage::from_rgba_unmultiplied([art.width as usize, art.height as usize], &art.rgba);
+            let character = Character { tex: cc.egui_ctx.load_texture("character", art, egui::TextureOptions::LINEAR), still };
             let (tx, rx) = channel();
             let settings = Settings::load();
             let mut held = Quarantine::open();
@@ -124,6 +136,11 @@ pub fn run(said: Option<String>) -> eframe::Result {
                 confirm: false,
                 admin: sys::is_admin(),
                 weekly: sys::weekly_is_on(),
+                character,
+                pleased_until: None,
+                walk: 0.0,
+                heading: 1.0,
+                open_group: None,
                 disk: sys::disk_space(),
                 ram: sys::memory(),
                 polled: Instant::now(),
@@ -156,34 +173,19 @@ pub fn run(said: Option<String>) -> eframe::Result {
     )
 }
 
-fn accent(ui: &Ui) -> Color32 {
-    if ui.visuals().dark_mode { Color32::from_rgb(94, 200, 160) } else { Color32::from_rgb(12, 110, 80) }
+/// Text for the green wall, whatever the theme.
+fn on_wall(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(Color32::WHITE);
+    v.widgets.inactive.weak_bg_fill = scene::WALL_DEEP;
+    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    v.widgets.hovered.weak_bg_fill = scene::WALL_LIT;
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.2, Color32::WHITE);
+    v.widgets.active.weak_bg_fill = scene::WALL_LIT;
 }
 
-fn style(ctx: &egui::Context) {
-    // Use the Windows font when it's there, with egui's own as a fallback.
-    let win = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
-    if let Ok(bytes) = std::fs::read(format!("{win}\\Fonts\\segoeui.ttf")) {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(bytes).into());
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "segoe".into());
-        ctx.set_fonts(fonts);
-    }
-    ctx.all_styles_mut(|s| {
-        use egui::{FontId, TextStyle::*};
-        s.text_styles.insert(Body, FontId::proportional(15.0));
-        s.text_styles.insert(Button, FontId::proportional(15.0));
-        s.text_styles.insert(Small, FontId::proportional(12.5));
-        s.text_styles.insert(Heading, FontId::proportional(18.0));
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        let (fill, text) = if s.visuals.dark_mode { ([28, 74, 60], Color32::WHITE) } else { ([205, 234, 223], Color32::BLACK) };
-        s.visuals.selection.bg_fill = Color32::from_rgb(fill[0], fill[1], fill[2]);
-        s.visuals.selection.stroke.color = text;
-        s.visuals.widgets.noninteractive.fg_stroke.color = if s.visuals.dark_mode { Color32::from_gray(225) } else { Color32::from_gray(35) };
-        // egui's default secondary text is too faint to read comfortably.
-        s.visuals.weak_text_color = Some(if s.visuals.dark_mode { Color32::from_gray(170) } else { Color32::from_gray(85) });
-    });
+fn title(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).font(egui::FontId::new(size, scene::display()))
 }
 
 fn icon() -> egui::IconData {
@@ -349,75 +351,170 @@ impl App {
         });
     }
 
+    fn mood(&self) -> Mood {
+        match &self.busy {
+            Some(b) if b.starts_with("Cleaning") || b.starts_with("Moving") || b.starts_with("Removing") => Mood::Sweeping,
+            Some(_) => Mood::Looking,
+            None if self.pleased_until.is_some_and(|t| t > Instant::now()) => Mood::Pleased,
+            None => Mood::Resting,
+        }
+    }
+
+    /// The room: a wall to talk to, and a floor with the junk on it.
     fn home_tab(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let quiet = self.plan.is_none();
-        ui.vertical_centered(|ui| {
-            ui.add_space(if quiet { (ui.available_height() * 0.24).max(16.0) } else { 4.0 });
-            ui.label(RichText::new(format!("Hello, {}", self.name)).size(34.0).color(accent(ui)));
-            ui.add_space(12.0);
-            let width = ui.available_width().min(520.0);
-            let pill = egui::Frame::new()
-                .fill(ui.visuals().extreme_bg_color)
-                .stroke(egui::Stroke::new(1.0, ui.visuals().weak_text_color()))
-                .corner_radius(24)
-                .inner_margin(egui::Margin::symmetric(20, 12));
-            let hint = ui.visuals().weak_text_color();
-            let sent = pill
-                .show(ui, |ui| {
-                    ui.set_width(width - 40.0);
-                    let edit = egui::TextEdit::singleline(&mut self.request)
-                        .hint_text(RichText::new("What shall we clean?").color(hint))
-                        .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY);
-                    let r = ui.add(edit);
-                    if ctx.memory(|m| m.focused().is_none()) {
-                        r.request_focus();
-                    }
-                    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                })
-                .inner;
-            if sent && !self.request.trim().is_empty() {
-                let text = std::mem::take(&mut self.request);
-                self.ask(&ctx, &text);
-            }
-            if quiet {
-                ui.add_space(6.0);
-                let ideas = ["Clear temp", "Clean my Rust projects", "Full system clean", "Find duplicates"];
-                // Measured first so the row can be centred.
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let row: f32 = ideas.iter().map(|t| ui.painter().layout_no_wrap(t.to_string(), font.clone(), hint).size().x + 24.0 + 8.0).sum();
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
-                    for t in ideas {
-                        if ui.add(Button::new(t).corner_radius(16)).clicked() {
+        let room = ui.max_rect();
+        let planning = self.plan.is_some();
+        let target = if planning { 212.0 } else { room.height() - 92.0 };
+        let floor = room.top() + ctx.animate_value_with_time(egui::Id::unique("floor"), target, if self.character.still { 0.0 } else { 0.28 });
+        let wall = egui::Rect::from_min_max(room.min, egui::pos2(room.right(), floor));
+        let p = ui.painter().clone();
+        p.rect_filled(wall, 0.0, scene::WALL);
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(room.left(), floor - 7.0), egui::pos2(room.right(), floor)), 0.0, scene::WALL_DEEP);
+
+        let talk = egui::Rect::from_min_max(room.min + egui::vec2(40.0, if planning { 24.0 } else { 48.0 }), egui::pos2(room.right() - 40.0, floor - 12.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(talk), |ui| {
+            on_wall(ui);
+            ui.label(title(format!("Hello, {}", self.name), if planning { 32.0 } else { 46.0 }));
+            ui.add_space(6.0);
+            self.pill(ui);
+            if !planning {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for t in ["Clear temp", "Clean my Rust projects", "Full system clean", "Find duplicates"] {
+                        if ui.button(t).clicked() {
                             self.ask(&ctx, t);
                         }
                     }
                 });
+                if self.waiting.is_some() {
+                    ui.label("I'll show you the plan as soon as I've finished looking around.");
+                }
+                let (used, limit) = (self.held.used(), self.settings.quarantine_bytes());
+                if used > limit / 10 * 9 {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Quarantine is nearly full: {} of {}.", size(used), size(limit)));
+                        if ui.button("See what's in there").clicked() {
+                            self.tab = Tab::Quarantine;
+                        }
+                    });
+                }
             }
         });
-        let (used, limit) = (self.held.used(), self.settings.quarantine_bytes());
-        if used > limit / 10 * 9 {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                ui.label(format!("Quarantine is nearly full: {} of {}.", size(used), size(limit)));
-                if ui.button("See what's in there").clicked() {
-                    self.tab = Tab::Quarantine;
-                }
+
+        let mood = self.mood();
+        if planning {
+            self.character.draw(&p, egui::pos2(room.right() - 96.0, floor - 2.0), 88.0, mood, scene::WALL);
+            let sheet = egui::Rect::from_min_max(egui::pos2(room.left() + 40.0, floor + 4.0), room.max - egui::vec2(28.0, 0.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(sheet), |ui| {
+                egui::ScrollArea::vertical().id_salt("plan").auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - 14.0);
+                    self.plan_card(ui);
+                });
             });
+            return;
         }
-        if self.waiting.is_some() {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.label("I'll show you the plan as soon as the scan finishes."));
+        let tall = ((floor - room.top() - 250.0) * 0.55).clamp(70.0, 130.0).min(room.width() * 0.155);
+        self.piles(ui, &p, room, floor, 58.0 + tall * 1.6);
+        let near = room.left() + 40.0 + tall * 0.8;
+        let far = room.right() - 40.0 - tall * 0.8;
+        // Walks the floor while it sweeps, then goes back to its corner.
+        if self.character.still {
+            self.walk = 0.0;
+        } else if mood == Mood::Sweeping {
+            let dt = ctx.input(|i| i.stable_dt).min(0.1);
+            self.walk += self.heading * dt / 5.0;
+            if !(0.0..=1.0).contains(&self.walk) {
+                self.heading = -self.heading;
+                self.walk = self.walk.clamp(0.0, 1.0);
+            }
+        } else if self.walk > 0.0 {
+            self.walk = (self.walk - ctx.input(|i| i.stable_dt).min(0.1) / 0.8).max(0.0);
+            self.heading = 1.0;
+            ctx.request_repaint();
         }
-        self.plan_card(ui);
+        let x = egui::lerp(near..=far, self.walk);
+        self.character.draw(&p, egui::pos2(x, floor - 2.0), tall, mood, scene::WALL);
+    }
+
+    fn pill(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let beside = if self.plan.is_some() { 150.0 } else { 0.0 };
+        let width = (ui.available_width() - beside).min(600.0);
+        let mut send = false;
+        egui::Frame::new().fill(Color32::WHITE).corner_radius(28).inner_margin(egui::Margin { left: 22, right: 7, top: 7, bottom: 7 }).show(ui, |ui| {
+            ui.set_width(width - 29.0);
+            ui.horizontal(|ui| {
+                ui.visuals_mut().override_text_color = Some(scene::INK);
+                ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(84, 104, 93));
+                ui.visuals_mut().text_cursor.stroke.color = scene::INK;
+                let edit = egui::TextEdit::singleline(&mut self.request)
+                    .hint_text("What shall we clean?")
+                    .font(egui::FontId::proportional(17.0))
+                    .frame(egui::Frame::NONE)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .min_size(egui::vec2(0.0, 40.0))
+                    .desired_width(ui.available_width() - 76.0);
+                let r = ui.add(edit);
+                if ctx.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
+                send = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let go = Button::new(RichText::new("Go").font(egui::FontId::new(17.0, scene::display())).color(scene::INK));
+                send |= ui.add_sized([68.0, 40.0], go.fill(scene::GLOVE).stroke(egui::Stroke::NONE).corner_radius(20)).clicked();
+            });
+        });
+        if send && !self.request.trim().is_empty() {
+            let text = std::mem::take(&mut self.request);
+            self.ask(&ctx, &text);
+        }
+    }
+
+    /// One heap per group, sized by the space it takes up.
+    fn piles(&mut self, ui: &mut Ui, p: &egui::Painter, room: egui::Rect, floor: f32, from: f32) {
+        let ctx = ui.ctx().clone();
+        let left = room.left() + from;
+        let across = room.right() - 24.0 - left;
+        let sums: Vec<u64> = (0..GROUPS.len()).map(|g| self.items.iter().filter(|i| i.group == g).map(|i| i.stats.bytes).sum()).collect();
+        // Bigger heaps get more floor, but every heap keeps enough room for its label.
+        let gb: Vec<f32> = sums.iter().map(|b| *b as f32 / GB as f32).collect();
+        let label = 74.0;
+        let spare = (across - label * GROUPS.len() as f32).max(0.0);
+        let total = gb.iter().sum::<f32>().max(0.01);
+        let slots: Vec<f32> = gb.iter().map(|b| label + spare * b / total).collect();
+        let tallest = (floor - room.top() - 230.0).max(40.0) / 0.78;
+        // One scale for all of them, as big as fits, so their areas can be compared.
+        let scale = gb.iter().zip(&slots).filter(|(b, _)| **b > 0.0).map(|(b, s)| (s * 0.86).min(tallest) / b.sqrt()).fold(across * 0.3, f32::min);
+        let mut edge = left;
+        for (g, bytes) in sums.iter().enumerate() {
+            let step = slots[g];
+            let base = egui::pos2(edge + step / 2.0, floor);
+            edge += step;
+            let want = if *bytes == 0 { 0.0 } else { (scale * gb[g].sqrt()).max(16.0) };
+            let width = ctx.animate_value_with_time(egui::Id::unique(("pile", g)), want, if self.character.still { 0.0 } else { 0.7 });
+            let area = egui::Rect::from_min_max(egui::pos2(base.x - step / 2.0, floor - width.max(30.0) * 0.78), egui::pos2(base.x + step / 2.0, floor + 58.0));
+            let r = ui.interact(area, egui::Id::unique(("pile-click", g)), egui::Sense::click());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}, {}", GROUPS[g], size(*bytes))));
+            let lit = *bytes > 0 && (r.hovered() || r.has_focus());
+            scene::pile(p, base, width, scene::PILES[g], g, lit);
+            if !self.scanned {
+                continue;
+            }
+            let (ink, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
+            p.text(base + egui::vec2(0.0, 14.0), egui::Align2::CENTER_TOP, scene::PILE_NAMES[g], egui::FontId::proportional(14.0), weak);
+            let amount = if *bytes == 0 { "Clean".into() } else { size(*bytes) };
+            p.text(base + egui::vec2(0.0, 32.0), egui::Align2::CENTER_TOP, amount, egui::FontId::new(19.0, scene::display()), ink);
+            if *bytes > 0 && r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.open_group = Some(g);
+                self.tab = Tab::Clean;
+            }
+        }
     }
 
     fn plan_card(&mut self, ui: &mut Ui) {
         let Some(mut plan) = self.plan.take() else { return };
         let (admin, idle) = (self.admin, self.busy.is_none());
-        ui.add_space(14.0);
+        ui.add_space(10.0);
         ui.heading(&plan.title);
         ui.weak("Nothing is deleted until you say so. Untick anything you want to keep.");
         ui.add_space(4.0);
@@ -544,7 +641,8 @@ impl App {
             self.hold(&p, quarantine::kind_of(&p));
         }
         let (used, limit) = (self.held.used(), self.settings.quarantine_bytes());
-        ui.add(egui::ProgressBar::new((used as f32 / limit as f32).min(1.0)).desired_height(8.0).fill(accent(ui)));
+        let track = ui.visuals().widgets.noninteractive.bg_stroke.color;
+        meter(ui, used, limit, track, scene::PILES[3]);
         ui.horizontal(|ui| {
             ui.weak(format!("{} of {} used. Items are deleted for good after {} days.", size(used), size(limit), self.settings.quarantine_days));
             if self.held.folder().is_dir() && ui.button("Open folder").clicked() {
@@ -599,7 +697,7 @@ impl App {
                 ui.label("You won't be able to put it back.");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Delete").clicked() {
+                    if delete(ui) {
                         self.result = if self.held.delete(&e) { format!("Deleted. {} freed.", size(e.bytes)) } else { "I couldn't delete that. It may be in use.".into() };
                         self.deleting = None;
                     }
@@ -813,7 +911,11 @@ impl App {
         if self.items.is_empty() && self.busy.is_none() {
             ui.label("Nothing to clean.");
         }
+        let sums: Vec<u64> = (0..GROUPS.len()).map(|g| self.items.iter().filter(|i| i.group == g).map(|i| i.stats.bytes).sum()).collect();
+        scene::stacked_bar(ui, &sums);
+        ui.add_space(8.0);
         let (admin, idle) = (self.admin, self.busy.is_none());
+        let focus = self.open_group.take();
         for (g, title) in GROUPS.iter().enumerate() {
             let mine = || self.items.iter().filter(|i| i.group == g);
             if mine().next().is_none() {
@@ -823,7 +925,10 @@ impl App {
             let usable = mine().filter(|i| admin || !i.admin).count();
             let ticked = mine().filter(|i| i.on && (admin || !i.admin)).count();
             let id = ui.make_persistent_id(("group", g));
-            let header = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            if focus == Some(g) {
+                header.set_open(true);
+            }
             let mut clicked = false;
             let mut set_all = None;
             let mut toggle = header.show_header(ui, |ui| {
@@ -832,9 +937,11 @@ impl App {
                 if ui.add_enabled(idle && usable > 0, egui::Checkbox::without_text(&mut all).indeterminate(some)).changed() {
                     set_all = Some(all);
                 }
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 7.0, scene::PILES[g]);
                 clicked = ui.add(egui::Label::new(RichText::new(*title).heading()).selectable(false).sense(egui::Sense::click())).clicked();
                 ui.weak(format!("{ticked} of {usable}"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(size(total)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(title_size(total)));
             });
             if clicked {
                 toggle.toggle();
@@ -959,7 +1066,7 @@ impl App {
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let total: u64 = self.selected().map(|i| i.stats.bytes).sum();
         let personal: Vec<String> = self.selected().filter(|i| i.group == GROUPS.len() - 1).map(|i| i.name.clone()).collect();
-        let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+        let r = egui::Modal::new(egui::Id::unique("confirm")).frame(egui::Frame::window(&ctx.global_style()).inner_margin(24)).show(ctx, |ui| {
             ui.set_max_width(400.0);
             ui.heading(format!("Delete up to {}?", size(total)));
             ui.label("This can't be undone. Apps that are open are skipped.");
@@ -968,7 +1075,7 @@ impl App {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Delete").clicked() {
+                if delete(ui) {
                     let picked = self.selected().cloned().collect();
                     self.clean(ctx, picked);
                     self.confirm = false;
@@ -984,9 +1091,97 @@ impl App {
     }
 }
 
+const TABS: &[(Tab, &str)] = &[
+    (Tab::Home, "Home"),
+    (Tab::Clean, "Clean"),
+    (Tab::Files, "Files"),
+    #[cfg(windows)]
+    (Tab::Apps, "Apps"),
+    #[cfg(windows)]
+    (Tab::Debloat, "Debloat"),
+    (Tab::Space, "Big folders"),
+    (Tab::Quarantine, "Quarantine"),
+    (Tab::About, "About"),
+];
+
+impl App {
+    fn rail(&mut self, ui: &mut Ui) {
+        on_wall(ui);
+        ui.label(title(APP_NAME, 27.0));
+        ui.add_space(12.0);
+        ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for (t, name) in TABS {
+                let here = self.tab == *t;
+                let text = RichText::new(*name).color(if here { scene::INK } else { Color32::WHITE });
+                let b = Button::new(text).fill(if here { scene::GLOVE } else { Color32::TRANSPARENT }).stroke(egui::Stroke::NONE);
+                if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.tab = *t;
+                }
+            }
+        });
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            if cfg!(windows) && ui.add_enabled(self.busy.is_none(), Button::new("Free RAM").fill(scene::WALL)).clicked() {
+                self.free_ram(&ui.ctx().clone());
+            }
+            meter(ui, self.ram.1.saturating_sub(self.ram.0), self.ram.1, scene::WALL_LIT, Color32::WHITE);
+            ui.label(RichText::new(format!("RAM {} of {}", size(self.ram.1.saturating_sub(self.ram.0)), size(self.ram.1))).small());
+            ui.add_space(10.0);
+            meter(ui, self.disk.1.saturating_sub(self.disk.0), self.disk.1, scene::WALL_LIT, Color32::WHITE);
+            ui.label(RichText::new(format!("free of {}", size(self.disk.1))).small());
+            ui.label(title(size(self.disk.0), 24.0));
+        });
+    }
+
+    fn footer(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let idle = self.busy.is_none();
+        ui.horizontal(|ui| {
+            if self.tab == Tab::Clean {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let total: u64 = self.selected().map(|i| i.stats.bytes).sum();
+                    if primary(ui, idle && total > 0, &format!("Clean {}", size(total))) {
+                        self.confirm = true;
+                    }
+                    if ui.add_enabled(idle, Button::new("Rescan")).clicked() {
+                        self.result.clear();
+                        self.scan(&ctx);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.status(ui));
+                });
+            } else {
+                self.status(ui);
+            }
+        });
+    }
+
+    fn status(&self, ui: &mut Ui) {
+        match &self.busy {
+            Some(b) => ui.add(egui::Label::new(b).truncate()),
+            None => ui.add(egui::Label::new(&self.result).wrap()),
+        };
+    }
+}
+
+fn meter(ui: &mut Ui, used: u64, total: u64, track: Color32, fill: Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+    let part = if total == 0 { 0.0 } else { (used as f32 / total as f32).clamp(0.0, 1.0) };
+    ui.painter().rect_filled(r, 4.0, track);
+    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * part, r.height())), 4.0, fill);
+}
+
+fn title_size(b: u64) -> RichText {
+    title(size(b), 18.0)
+}
+
 fn primary(ui: &mut Ui, enabled: bool, text: &str) -> bool {
-    let (fill, ink) = (accent(ui), if ui.visuals().dark_mode { Color32::BLACK } else { Color32::WHITE });
-    ui.add_enabled(enabled, Button::new(RichText::new(text).color(ink)).fill(fill)).clicked()
+    let b = Button::new(title(text, 16.5).color(scene::INK)).fill(scene::GLOVE).stroke(egui::Stroke::NONE);
+    ui.add_enabled(enabled, b).clicked()
+}
+
+/// Red is only for things that can't be undone.
+fn delete(ui: &mut Ui) -> bool {
+    ui.add(Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(scene::DELETE).stroke(egui::Stroke::NONE)).clicked()
 }
 
 fn item_row(ui: &mut Ui, i: &mut Item, allowed: bool, idle: bool) {
@@ -1045,6 +1240,7 @@ impl eframe::App for App {
                 }
                 Msg::Cleaned(s) => {
                     self.result = s;
+                    self.pleased_until = Some(Instant::now() + Duration::from_millis(2600));
                     self.scan(ctx);
                     continue;
                 }
@@ -1063,81 +1259,47 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let margin = egui::Margin::symmetric(20, 14);
-        let frame = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(margin);
-        egui::Panel::top("top").frame(frame).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let tabs = [
-                    (Tab::Home, "Home"),
-                    (Tab::Clean, "Clean"),
-                    (Tab::Files, "Files"),
-                    #[cfg(windows)]
-                    (Tab::Apps, "Apps"),
-                    #[cfg(windows)]
-                    (Tab::Debloat, "Debloat"),
-                    (Tab::Space, "Big folders"),
-                    (Tab::Quarantine, "Quarantine"),
-                    (Tab::About, "About"),
-                ];
-                for (t, name) in tabs {
-                    ui.selectable_value(&mut self.tab, t, name);
-                }
+        egui::Panel::left("rail").exact_size(184.0).resizable(false).show_separator_line(false)
+            .frame(egui::Frame::new().fill(scene::WALL_DEEP).inner_margin(egui::Margin::symmetric(14, 18)))
+            .show(ui, |ui| self.rail(ui));
+        let talking = self.busy.is_some() || !self.result.is_empty();
+        if talking || self.tab == Tab::Clean {
+            let fill = ui.visuals().window_fill;
+            egui::Panel::bottom("bottom").show_separator_line(false)
+                .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(28, 14)))
+                .show(ui, |ui| self.footer(ui));
+        }
+        if self.tab == Tab::Home {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(ui.visuals().panel_fill)).show(ui, |ui| self.home_tab(ui));
+        } else {
+            egui::Panel::top("wall").exact_size(104.0).show_separator_line(false).frame(egui::Frame::new().fill(scene::WALL)).show(ui, |ui| {
+                let r = ui.max_rect();
+                let p = ui.painter();
+                p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 7.0), r.max), 0.0, scene::WALL_DEEP);
+                let name = TABS.iter().find(|t| t.0 == self.tab).map_or("", |t| t.1);
+                p.text(egui::pos2(r.left() + 28.0, r.bottom() - 24.0), egui::Align2::LEFT_BOTTOM, name, egui::FontId::new(34.0, scene::display()), Color32::WHITE);
+                self.character.draw(p, egui::pos2(r.right() - 76.0, r.bottom() - 2.0), 66.0, self.mood(), scene::WALL);
             });
-            if self.tab == Tab::Clean {
-                ui.add_space(8.0);
-                ui.label(RichText::new(format!("{} free", size(self.disk.0))).size(32.0).color(accent(ui)));
-                ui.weak(format!("of {} on this {}", size(self.disk.1), if cfg!(windows) { "PC" } else { "computer" }));
-            }
-        });
-        egui::Panel::bottom("bottom").frame(frame).show(ui, |ui| {
-            if let Some(b) = &self.busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.add(egui::Label::new(b).truncate());
+            let frame = egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin { left: 28, right: 14, top: 18, bottom: 0 });
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - 14.0);
+                    match self.tab {
+                        Tab::Home => {}
+                        Tab::Files => self.files_tab(ui),
+                        #[cfg(windows)]
+                        Tab::Apps => self.apps_tab(ui),
+                        #[cfg(windows)]
+                        Tab::Debloat => self.debloat_tab(ui),
+                        Tab::Clean => self.clean_tab(ui),
+                        Tab::Space => self.space_tab(ui),
+                        Tab::Quarantine => self.quarantine_tab(ui),
+                        Tab::About => self.about_tab(ui),
+                    }
+                    ui.add_space(18.0);
                 });
-            } else if !self.result.is_empty() {
-                ui.label(&self.result);
-            }
-            ui.horizontal(|ui| {
-                let idle = self.busy.is_none();
-                if cfg!(windows) && ui.add_enabled(idle, Button::new("Free RAM")).clicked() {
-                    self.free_ram(&ctx);
-                }
-                ui.weak(format!("RAM {} of {} in use", size(self.ram.1.saturating_sub(self.ram.0)), size(self.ram.1)));
-                if self.tab == Tab::Home {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.weak(format!("{} free", size(self.disk.0))));
-                }
-                if self.tab == Tab::Clean {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let total: u64 = self.selected().map(|i| i.stats.bytes).sum();
-                        if primary(ui, idle && total > 0, &format!("Clean {}", size(total))) {
-                            self.confirm = true;
-                        }
-                        if ui.add_enabled(idle, Button::new("Rescan")).clicked() {
-                            self.result.clear();
-                            self.scan(&ctx);
-                        }
-                    });
-                }
             });
-        });
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| {
-                ui.set_max_width(ui.available_width() - 12.0);
-                match self.tab {
-                    Tab::Home => self.home_tab(ui),
-                    Tab::Files => self.files_tab(ui),
-                    #[cfg(windows)]
-                    Tab::Apps => self.apps_tab(ui),
-                    #[cfg(windows)]
-                    Tab::Debloat => self.debloat_tab(ui),
-                    Tab::Clean => self.clean_tab(ui),
-                    Tab::Space => self.space_tab(ui),
-                    Tab::Quarantine => self.quarantine_tab(ui),
-                    Tab::About => self.about_tab(ui),
-                }
-            });
-        });
+        }
         if self.confirm {
             self.confirm_dialog(&ctx);
         }
