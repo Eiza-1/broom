@@ -45,7 +45,7 @@ It runs on your computer with fixed rules. If it doesn't understand, it does not
 | Browsers and apps | Chrome, Edge, Brave, Firefox, VS Code, Cursor, Discord, Slack and others. Cache only |
 | Developer caches | Cargo, npm, pnpm, Yarn, pip, uv, Go, Gradle, Android, Xcode, Electron, NuGet, Docker leftovers, `__pycache__` |
 | Your projects | `target`, `node_modules`, `.venv`, `dist`, `.next`, Flutter and Gradle builds |
-| Check before deleting | Recycle Bin, AI models, Playwright and Puppeteer browsers, NuGet packages, Nuvio videos |
+| Check before deleting | Recycle Bin, the old Windows version left by an upgrade, AI models, Playwright and Puppeteer browsers, NuGet packages, Nuvio videos |
 
 Other tools:
 

@@ -21,6 +21,8 @@ pub enum Special {
     RecycleBin,
     /// Windows' own Disk Cleanup. Its size isn't known until it runs.
     DiskCleanup,
+    /// The previous version of Windows. Measured by us, removed by Disk Cleanup.
+    OldWindows,
     /// Tools that clean up after themselves better than deleting their folders would.
     Commands(&'static [&'static [&'static str]]),
 }
@@ -142,6 +144,10 @@ impl Item {
         if self.special == Special::DiskCleanup {
             return Stats { skipped: !sys::disk_cleanup() as u64, ..Default::default() };
         }
+        if self.special == Special::OldWindows {
+            let gone = sys::remove_old_windows() && !self.paths.iter().any(|p| p.exists());
+            return if gone { self.stats } else { Stats { skipped: self.stats.files.max(1), ..Default::default() } };
+        }
         if self.special == Special::RecycleBin {
             let s = sys::recycle_bin();
             return if sys::empty_recycle_bin() { s } else { Stats { skipped: s.files, ..Default::default() } };
@@ -248,6 +254,11 @@ fn known() -> Vec<Item> {
     let mut cleanup = item(WIN, "Windows Disk Cleanup", "Old updates and system leftovers, removed by Windows itself. Can take several minutes", vec![win.join("System32")]).admin();
     cleanup.special = Special::DiskCleanup;
     v.push(cleanup);
+    if let Some(entries) = win.parent().and_then(|root| std::fs::read_dir(root.join("Windows.old")).ok()) {
+        let mut old = item(CHECK, "Old Windows version", "You won't be able to go back to it. Your previous files in Windows.old go too", entries.flatten().map(|e| e.path()).collect()).admin();
+        old.special = Special::OldWindows;
+        v.push(old.about(Topic::OldWindows));
+    }
 
     for (name, path, exe) in [
         ("Chrome", "Google/Chrome/User Data", "chrome.exe"),
@@ -445,6 +456,7 @@ mod tests {
             item(PROJECTS, "modules", "", vec![]).about(Topic::NodeModules).off(),
             item(CHECK, "Recycle Bin", "", vec![]).about(Topic::RecycleBin),
             item(CHECK, "Nuvio", "", vec![]).about(Topic::Named("nuvio")),
+            item(CHECK, "Old Windows", "", vec![]).about(Topic::OldWindows),
         ];
         all[4].hold = true;
         all[4].build = Some(Build { kind: Kind::Rust, dir: "x".into() });
@@ -465,6 +477,10 @@ mod tests {
         assert_eq!(pick("clear npm and temp"), ["temp"]);
         assert_eq!(pick("delete node_modules"), ["modules"]);
         assert_eq!(pick("empty recycle bin"), ["Recycle Bin"]);
+        for ask in ["delete old windows version", "clean old Windows versions", "remove windows.old", "clear the previous version of windows"] {
+            assert_eq!(pick(ask), ["Old Windows"], "{ask}");
+        }
+        assert_eq!(pick("clean old windows updates"), ["temp"]);
     }
 
     #[test]

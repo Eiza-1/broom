@@ -19,6 +19,7 @@ pub enum Topic {
     Browsers,
     Apps,
     RecycleBin,
+    OldWindows,
     AiModels,
     Playwright,
     Crashes,
@@ -57,7 +58,7 @@ const NAMED: [&str; 14] = [
 
 fn topic(w: &str) -> Option<Topic> {
     use Topic::*;
-    let table: [(&[&str], Topic); 19] = [
+    let table: [(&[&str], Topic); 20] = [
         (&["temp", "tmp", "temps", "temporary"], Temp),
         (&["rust", "cargo", "rustup", "target", "targets"], Rust),
         (&["dev", "devs", "developer", "development", "coding", "programming", "code", "builds"], Dev),
@@ -73,6 +74,7 @@ fn topic(w: &str) -> Option<Topic> {
         (&["browser", "browsers"], Browsers),
         (&["app", "apps", "programs", "software"], Apps),
         (&["recyclebin", "trash", "bin"], RecycleBin),
+        (&["oldwindows"], OldWindows),
         (&["huggingface", "models", "ai"], AiModels),
         (&["playwright"], Playwright),
         (&["docker"], Docker),
@@ -105,6 +107,9 @@ pub fn parse(text: &str) -> Reply {
     let mut t = text.to_lowercase().replace('’', "'");
     for (from, to) in [
         ("%temp%", " temp "), ("don't", " not "), ("dont ", " not "), ("do not", " not "), ("haven't", " not "), ("havent ", " not "),
+        ("windows.old", " oldwindows "), ("old windows version", " oldwindows "), ("old windows install", " oldwindows "),
+        ("previous windows version", " oldwindows "), ("previous windows install", " oldwindows "), ("old version of windows", " oldwindows "),
+        ("old versions of windows", " oldwindows "), ("previous version of windows", " oldwindows "), ("previous versions of windows", " oldwindows "),
         ("node_modules", " nodemodules "), ("node modules", " nodemodules "), ("vs code", " vscode "), ("visual studio code", " vscode "),
         ("github desktop", " github "), ("recycle bin", " recyclebin "), ("disk cleanup", " diskcleanup "), ("disk clean up", " diskcleanup "),
         ("hugging face", " huggingface "), ("screen shot", " screenshot "), ("screen recording", " screenshot "), ("next.js", " nextjs "),

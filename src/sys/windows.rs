@@ -38,8 +38,8 @@ pub fn hidden(program: &str) -> std::process::Command {
 const VOLUME_CACHES: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VolumeCaches";
 const FLAG: &str = "StateFlags0077";
 
-/// The Disk Cleanup entries Broom uses. Left out on purpose: DownloadsFolder, Previous Installations (undoes a
-/// Windows upgrade), Windows ESD installation files (needed to reset the PC), driver packages, language packs,
+/// The Disk Cleanup entries Broom uses. Left out on purpose: DownloadsFolder, Previous Installations (its own choice,
+/// because it removes the way back after an upgrade), Windows ESD installation files (needed to reset the PC), driver packages, language packs,
 /// crash dumps and the Recycle Bin.
 const SAFE_HANDLERS: [&str; 18] = [
     "Active Setup Temp Folders", "BranchCache", "D3D Shader Cache", "Delivery Optimization Files",
@@ -48,15 +48,18 @@ const SAFE_HANDLERS: [&str; 18] = [
     "Windows Defender", "Windows Error Reporting Files", "Windows Reset Log Files", "Windows Upgrade Log Files",
 ];
 
-/// Ticks only the safe entries for our own Disk Cleanup profile, and clears the tick everywhere else.
-fn select_handlers(on: bool) -> std::io::Result<usize> {
+/// The previous version of Windows, kept so an upgrade can be undone.
+const OLD_WINDOWS: [&str; 1] = ["Previous Installations"];
+
+/// Ticks only these entries for our own Disk Cleanup profile, and clears the tick everywhere else.
+fn select_handlers(tick: &[&str]) -> std::io::Result<usize> {
     use winreg::{RegKey, enums::*};
     let root = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(VOLUME_CACHES)?;
     let mut ticked = 0;
     for name in root.enum_keys() {
         let name = name?;
         let key = root.open_subkey_with_flags(&name, KEY_SET_VALUE)?;
-        if on && SAFE_HANDLERS.contains(&name.as_str()) {
+        if tick.contains(&name.as_str()) {
             key.set_value(FLAG, &2u32)?;
             ticked += 1;
         } else if let Err(e) = key.delete_value(FLAG) {
@@ -70,9 +73,21 @@ fn select_handlers(on: bool) -> std::io::Result<usize> {
 
 /// Runs Windows' own Disk Cleanup with the safe entries and waits for it.
 pub fn disk_cleanup() -> bool {
-    let ready = select_handlers(true).is_ok_and(|n| n > 0);
+    run_cleanup(&SAFE_HANDLERS)
+}
+
+/// Windows protects these files, so its own tool has to remove them.
+pub fn remove_old_windows() -> bool {
+    run_cleanup(&OLD_WINDOWS)
+}
+
+fn run_cleanup(entries: &[&str]) -> bool {
+    // Both kinds share one profile, so they must never overlap.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let ready = select_handlers(entries).is_ok_and(|n| n > 0);
     let ok = ready && hidden("cleanmgr").arg("/sagerun:77").status().is_ok_and(|s| s.success());
-    let _ = select_handlers(false);
+    let _ = select_handlers(&[]);
     ok
 }
 
@@ -223,8 +238,9 @@ mod tests {
     #[test]
     #[ignore]
     fn disk_cleanup_ticks_are_set_and_removed() {
-        assert!(super::select_handlers(true).unwrap() > 10);
-        assert_eq!(super::select_handlers(false).unwrap(), 0);
+        assert!(super::select_handlers(&super::SAFE_HANDLERS).unwrap() > 10);
+        assert_eq!(super::select_handlers(&super::OLD_WINDOWS).unwrap(), 1);
+        assert_eq!(super::select_handlers(&[]).unwrap(), 0);
     }
 
     /// Changes Task Scheduler, so it only runs when asked for: cargo test -- --ignored

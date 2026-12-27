@@ -87,3 +87,7 @@ pub fn empty_recycle_bin() -> bool {
 pub fn disk_cleanup() -> bool {
     false
 }
+
+pub fn remove_old_windows() -> bool {
+    false
+}
