@@ -230,7 +230,10 @@ mod tests {
         fs::write(d.join("a/b/x"), [0; 1000]).unwrap();
         fs::write(d.join("y"), [0; 500]).unwrap();
         let m = measure(&d, &Rule::default());
-        assert_eq!((m.bytes, m.files), (1500, 2));
+        // Unix reports whole disk blocks, so the size there is what the two files really take up.
+        let used: u64 = ["a/b/x", "y"].iter().map(|f| on_disk(&d.join(f), &fs::metadata(d.join(f)).unwrap())).sum();
+        assert_eq!((m.bytes, m.files), (used, 2));
+        assert!(if cfg!(windows) { used == 1500 } else { used >= 1500 && used % 512 == 0 });
         assert!(d.join("y").exists());
         assert_eq!(clean(&d, &Rule::default()), m);
         assert!(d.exists());
