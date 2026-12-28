@@ -116,6 +116,28 @@ pub fn is_safe_root(path: &Path) -> bool {
     })
 }
 
+/// Held by anything that reads a lot of the drive. On a hard drive two such jobs at once make both slower, so they take turns.
+pub fn turn() -> Option<std::sync::MutexGuard<'static, ()>> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    crate::sys::spins().then(|| TURN.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Whether `path` is `dir` or anything under it, ignoring case and slash direction.
+#[cfg(windows)]
+pub fn inside(path: &Path, dir: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (p, d) = (norm(path), norm(dir));
+    !d.is_empty() && (p == d || p.starts_with(&format!("{d}\\")))
+}
+
+/// Deletes a file, or a folder with everything in it. Links inside are left alone.
+#[cfg(windows)]
+pub fn remove(path: &Path) -> Stats {
+    let s = clean(path, &Rule::default());
+    let _ = fs::remove_dir(path); // only succeeds when empty
+    s
+}
+
 pub fn measure(path: &Path, rule: &Rule) -> Stats {
     start(path, rule, false)
 }

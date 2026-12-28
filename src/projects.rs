@@ -23,8 +23,9 @@ pub struct Build {
     pub dir: PathBuf,
 }
 
-/// Never searched: system folders, tool caches and folders full of other people's code.
-const SKIP: [&str; 15] = [
+/// Never searched: system folders, tool caches, games and folders full of other people's code.
+const SKIP: [&str; 22] = [
+    "steamapps", "epic games", "riot games", "windows.old", "windowsapps", "perflogs", "recovery",
     "library",
     "windows", "program files", "program files (x86)", "programdata", "appdata", "node_modules", ".git", ".cargo",
     ".rustup", ".gradle", ".pub-cache", "system volume information", "xboxgames", "flutter",
@@ -87,8 +88,23 @@ pub fn idle_days(b: &Build) -> u64 {
     // Look at the whole repository, so work on one half of an app counts for the other half.
     let repo = project.ancestors().take(4).find(|a| a.join(".git").exists()).unwrap_or(project);
     let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-    let newest = [newest_source(repo, 7), modified(&b.dir), modified(&b.dir.join(".rustc_info.json"))].into_iter().flatten().max();
+    let newest = [newest_in(repo), modified(&b.dir), modified(&b.dir.join(".rustc_info.json"))].into_iter().flatten().max();
     newest.map_or(0, |t| SystemTime::now().duration_since(t).unwrap_or(Duration::ZERO).as_secs() / 86400)
+}
+
+/// Projects in one repository share an answer, so its files are only read once a minute.
+fn newest_in(repo: &Path) -> Option<SystemTime> {
+    type Seen = std::collections::HashMap<PathBuf, (std::time::Instant, Option<SystemTime>)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let lock = || SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, t)) = lock().get_or_insert_default().get(repo) {
+        if at.elapsed() < Duration::from_secs(60) {
+            return *t;
+        }
+    }
+    let t = newest_source(repo, 7);
+    lock().get_or_insert_default().insert(repo.into(), (std::time::Instant::now(), t));
+    t
 }
 
 fn newest_source(dir: &Path, depth: u8) -> Option<SystemTime> {

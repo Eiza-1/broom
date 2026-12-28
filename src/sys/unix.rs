@@ -91,3 +91,16 @@ pub fn disk_cleanup() -> bool {
 pub fn remove_old_windows() -> bool {
     false
 }
+
+/// Only Windows needs this. The others already share the processor fairly.
+pub fn be_gentle() {}
+
+/// True when the home folder is on a spinning hard drive.
+pub fn spins() -> bool {
+    static SPINS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPINS.get_or_init(|| {
+        let home = crate::config::home();
+        let disks = Disks::new_with_refreshed_list();
+        disks.iter().filter(|d| home.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().components().count()).is_some_and(|d| d.kind() == sysinfo::DiskKind::HDD)
+    })
+}

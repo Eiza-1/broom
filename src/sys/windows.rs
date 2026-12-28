@@ -129,7 +129,7 @@ fn shell(verb: &str, file: impl AsRef<OsStr>, args: &str) -> bool {
 
 /// True when Windows accepted and a new elevated copy is starting. `request` is shown again for approval in the new window.
 pub fn relaunch_as_admin(request: &str) -> bool {
-    let safe: String = request.chars().filter(|c| c.is_alphanumeric() || " %_.,;'".contains(*c)).collect();
+    let safe: String = request.chars().filter(|c| c.is_alphanumeric() || " %_.,;'-+()&".contains(*c)).collect();
     let args = if safe.trim().is_empty() { String::new() } else { format!("--say \"{safe}\"") };
     std::env::current_exe().is_ok_and(|exe| shell("runas", exe, &args))
 }
@@ -170,6 +170,11 @@ pub fn memory() -> (u64, u64) {
 }
 
 fn processes() -> Vec<(u32, String)> {
+    family().into_iter().map(|p| (p.0, p.2)).collect()
+}
+
+/// Every running program: its number, the number of the one that started it, and its file name.
+fn family() -> Vec<(u32, u32, String)> {
     let mut out = vec![];
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -181,7 +186,7 @@ fn processes() -> Vec<(u32, String)> {
         let mut more = Process32FirstW(snap, &mut e);
         while more != 0 {
             let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
+            out.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
             more = Process32NextW(snap, &mut e);
         }
         CloseHandle(snap);
@@ -213,6 +218,246 @@ pub fn free_ram() -> u64 {
     memory().0.saturating_sub(before)
 }
 
+/// Lets other programs go first while this thread works in the background.
+pub fn be_gentle() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
+/// True when the system drive is a spinning hard drive, where reading many places at once is slower than one at a time.
+pub fn spins() -> bool {
+    static SPINS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPINS.get_or_init(|| {
+        use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::*};
+        // Lets people with a wrongly detected drive, and the tests, choose.
+        if let Ok(v) = std::env::var("BROOM_HDD") {
+            return v == "1";
+        }
+        let drive = format!("\\\\.\\{}", std::env::var("SystemDrive").unwrap_or("C:".into()));
+        unsafe {
+            let h = CreateFileW(wide(drive).as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, 0, null_mut());
+            if h == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
+            // Raw bytes, because the answer's last field is a C boolean.
+            let (mut out, mut got) = ([0u32; 3], 0u32);
+            let ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, (&raw const q).cast(), size_of_val(&q) as u32, (&raw mut out).cast(), 12, &mut got, null_mut());
+            CloseHandle(h);
+            ok != 0 && got >= 9 && out[2] & 0xff != 0
+        }
+    })
+}
+
+/// The full path of a running program.
+fn program_of(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let (mut buf, mut n) = (vec![0u16; 1024], 1024u32);
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(h);
+        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])))
+    }
+}
+
+/// Closes every program running from inside these folders. Never Broom itself.
+pub fn close_programs_in(dirs: &[PathBuf]) {
+    let mut closed = false;
+    for (pid, _) in processes() {
+        if pid <= 4 || pid == std::process::id() {
+            continue;
+        }
+        if program_of(pid).is_some_and(|p| dirs.iter().any(|d| crate::disk::inside(&p, d))) {
+            unsafe {
+                let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+                if !h.is_null() {
+                    closed |= TerminateProcess(h, 1) != 0;
+                    CloseHandle(h);
+                }
+            }
+        }
+    }
+    if closed {
+        std::thread::sleep(std::time::Duration::from_millis(600)); // let Windows release the files
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NoStart {
+    /// The user said no when Windows asked for permission.
+    Refused,
+    Failed(u32),
+}
+
+/// A program Broom started, together with everything it starts in turn. Uninstallers often hand over to a copy of themselves.
+pub struct Run {
+    handle: HANDLE,
+    path: String,
+    /// Running before it started, so never part of it.
+    before: HashSet<u32>,
+    mine: HashSet<u32>,
+}
+
+// The handle is only used by whoever owns the Run, and works from any thread.
+unsafe impl Send for Run {}
+
+/// Starts a program the way Explorer does, so Windows can ask for permission when the program needs it.
+pub fn start(program: &str, args: &str) -> Result<Run, NoStart> {
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+    let before = processes().into_iter().map(|p| p.0).collect();
+    // Not the app's own folder, which couldn't be removed while a program is working in it.
+    let from = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()) + "\\System32";
+    let (file, args, from) = (wide(program), wide(args), wide(from));
+    unsafe {
+        let com = CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        let mut i: SHELLEXECUTEINFOW = std::mem::zeroed();
+        i.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        i.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        (i.lpFile, i.lpParameters, i.lpDirectory, i.nShow) = (file.as_ptr(), args.as_ptr(), from.as_ptr(), SW_SHOWNORMAL);
+        let ok = ShellExecuteExW(&mut i) != 0;
+        let why = GetLastError();
+        if com >= 0 {
+            CoUninitialize();
+        }
+        if !ok {
+            return Err(if why == ERROR_CANCELLED { NoStart::Refused } else { NoStart::Failed(why) });
+        }
+        let pid = if i.hProcess.is_null() { 0 } else { GetProcessId(i.hProcess) };
+        Ok(Run { handle: i.hProcess, path: program.to_lowercase(), before, mine: [pid].into_iter().filter(|p| *p != 0).collect() })
+    }
+}
+
+impl Run {
+    /// Its exit code, once it has ended.
+    pub fn code(&self) -> Option<u32> {
+        let mut code = 0;
+        unsafe { (!self.handle.is_null() && WaitForSingleObject(self.handle, 0) == WAIT_OBJECT_0 && GetExitCodeProcess(self.handle, &mut code) != 0).then_some(code) }
+    }
+
+    /// Whether anything it started is still working. Call it often, so nothing in the chain is missed.
+    pub fn working(&mut self) -> bool {
+        // A goodbye page left open in a browser isn't work.
+        const NOT_WORK: [&str; 12] = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe", "explorer.exe", "msedgewebview2.exe", "conhost.exe", "werfault.exe", "openwith.exe"];
+        let all = family();
+        // More than once, because a child can come before its parent in the list.
+        loop {
+            let n = self.mine.len();
+            for (pid, parent, _) in &all {
+                if self.mine.contains(parent) && !self.before.contains(pid) && *pid != 0 {
+                    self.mine.insert(*pid);
+                }
+            }
+            if n == self.mine.len() {
+                break;
+            }
+        }
+        all.iter().any(|(pid, _, name)| self.mine.contains(pid) && !NOT_WORK.contains(&name.as_str()))
+    }
+
+    /// Whether another copy of the same program is open. Launchers such as Steam pass the job to the one already running.
+    pub fn handed_over(&self) -> bool {
+        let name = self.path.rsplit('\\').next().unwrap_or_default();
+        processes().iter().any(|(pid, n)| n == name && !self.mine.contains(pid) && program_of(*pid).is_some_and(|p| p.to_string_lossy().to_lowercase() == self.path))
+    }
+
+    /// The window it's showing, if any.
+    pub fn window(&self) -> Option<isize> {
+        window_of(&self.mine)
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+}
+
+fn window_of(pids: &HashSet<u32>) -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible};
+    struct Look<'a>(&'a HashSet<u32>, Option<isize>);
+    unsafe extern "system" fn each(w: HWND, look: LPARAM) -> i32 {
+        unsafe {
+            let look = &mut *(look as *mut Look);
+            let (mut pid, mut r) = (0, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+            GetWindowThreadProcessId(w, &mut pid);
+            let real = look.0.contains(&pid) && IsWindowVisible(w) != 0 && GetWindowRect(w, &mut r) != 0 && r.right - r.left > 120 && r.bottom - r.top > 60;
+            if real {
+                look.1 = Some(w as isize);
+            }
+            !real as i32
+        }
+    }
+    let mut look = Look(pids, None);
+    unsafe { EnumWindows(Some(each), &raw mut look as LPARAM) };
+    look.1
+}
+
+/// Puts a window in front of everything else.
+pub fn show_window(w: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    unsafe {
+        if IsIconic(w as HWND) != 0 {
+            ShowWindow(w as HWND, SW_RESTORE);
+        }
+        SetForegroundWindow(w as HWND);
+    }
+}
+
+/// Asks Windows to delete something at the next restart. Needs administrator access.
+pub fn delete_on_restart(path: &Path) -> bool {
+    unsafe { MoveFileExW(wide(path).as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) != 0 }
+}
+
+/// An icon from a program, library or .ico file, as (width, height, RGBA).
+pub fn icon(file: &Path, index: i32) -> Option<(usize, usize, Vec<u8>)> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW};
+    const SIDE: i32 = 64;
+    unsafe {
+        let (mut h, mut id): (HICON, u32) = (null_mut(), 0);
+        let n = PrivateExtractIconsW(wide(file).as_ptr(), index, SIDE, SIDE, &mut h, &mut id, 1, 0);
+        if n == 0 || n == u32::MAX || h.is_null() {
+            return None;
+        }
+        let mut info: ICONINFO = std::mem::zeroed();
+        let ok = GetIconInfo(h, &mut info);
+        DestroyIcon(h);
+        if ok == 0 {
+            return None;
+        }
+        let dc = GetDC(null_mut());
+        let read = |bmp: HBITMAP| {
+            let mut b: BITMAPINFO = std::mem::zeroed();
+            b.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: SIDE, biHeight: -SIDE, biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+            let mut px = vec![0u8; (SIDE * SIDE * 4) as usize];
+            (GetDIBits(dc, bmp, 0, SIDE as u32, px.as_mut_ptr().cast(), &mut b, DIB_RGB_COLORS) != 0).then_some(px)
+        };
+        let color = if info.hbmColor.is_null() { None } else { read(info.hbmColor) };
+        let mask = read(info.hbmMask);
+        ReleaseDC(null_mut(), dc);
+        for b in [info.hbmColor, info.hbmMask] {
+            if !b.is_null() {
+                DeleteObject(b);
+            }
+        }
+        let mut px = color?;
+        // Old icons have no transparency of their own, only a black and white mask.
+        let no_alpha = px.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+        for (n, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            p.swap(0, 2);
+            if no_alpha {
+                p[3] = if mask.as_ref().is_some_and(|m| m[n * 4] != 0) { 0 } else { 255 };
+            }
+        }
+        Some((SIDE as usize, SIDE as usize, px))
+    }
+}
+
 pub fn recycle_bin() -> crate::disk::Stats {
     let mut i: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
     i.cbSize = size_of::<SHQUERYRBINFO>() as u32;
@@ -232,6 +477,21 @@ mod tests {
         for risky in ["DownloadsFolder", "Previous Installations", "Recycle Bin", "Windows ESD installation files", "Device Driver Packages"] {
             assert!(!super::SAFE_HANDLERS.contains(&risky));
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn how_long_watching_takes() {
+        let mut run = super::start("cmd.exe", "/c ping -n 4 127.0.0.1 >nul").unwrap();
+        let t = std::time::Instant::now();
+        (0..20).for_each(|_| assert!(run.working()));
+        let a = t.elapsed() / 20;
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            run.window();
+        }
+        println!("programs {a:?}, windows {:?}", t.elapsed() / 20);
+        assert!(run.working());
     }
 
     /// Needs administrator rights. Sets and clears the ticks without running Disk Cleanup.

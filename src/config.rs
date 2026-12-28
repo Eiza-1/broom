@@ -40,11 +40,13 @@ pub struct Settings {
     pub quarantine_tenths: u64,
     /// Days before something in quarantine is deleted for good.
     pub quarantine_days: u64,
+    /// Ask GitHub once a day whether there's a newer Broom.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { stale_days: 14, quarantine_tenths: 20, quarantine_days: 30 }
+        Settings { stale_days: 14, quarantine_tenths: 20, quarantine_days: 30, check_updates: true }
     }
 }
 
@@ -60,11 +62,12 @@ impl Settings {
             stale_days: get("stale_days", d.stale_days, 3, 365),
             quarantine_tenths: get("quarantine_tenths", d.quarantine_tenths, 5, 200),
             quarantine_days: get("quarantine_days", d.quarantine_days, 3, 365),
+            check_updates: get("check_updates", d.check_updates as u64, 0, 1) == 1,
         }
     }
     pub fn save(&self) -> bool {
-        let Settings { stale_days, quarantine_tenths, quarantine_days } = self;
-        write("settings.txt", &format!("stale_days={stale_days}\nquarantine_tenths={quarantine_tenths}\nquarantine_days={quarantine_days}\n"))
+        let Settings { stale_days, quarantine_tenths, quarantine_days, check_updates } = self;
+        write("settings.txt", &format!("stale_days={stale_days}\nquarantine_tenths={quarantine_tenths}\nquarantine_days={quarantine_days}\ncheck_updates={}\n", *check_updates as u8))
     }
     pub fn quarantine_bytes(&self) -> u64 {
         self.quarantine_tenths * (1 << 30) / 10

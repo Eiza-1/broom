@@ -7,6 +7,7 @@ use crate::sys;
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const GROUPS: [&str; 5] = ["Windows", "Browsers and apps", "Developer caches", "Your projects", "Check before deleting"];
 const WIN: usize = 0;
@@ -183,20 +184,86 @@ pub fn choose(items: &[Item], want: &[Topic], avoid: &[Topic]) -> Vec<Item> {
     out
 }
 
-/// Measures everything and returns only what has something to clean.
-pub fn scan() -> Vec<Item> {
-    let mut items = known();
-    items.extend(tools());
-    items.extend(projects(Settings::load().stale_days));
-    items.par_iter_mut().for_each(|i| {
+impl Item {
+    /// Whether there's anything here to clean.
+    fn worth_showing(&self) -> bool {
+        (self.build.is_none() || self.stats.bytes >= 1 << 20)
+            && (self.stats.bytes > 0 || matches!(self.special, Special::DiskCleanup | Special::Commands(_)) || self.admin && !sys::is_admin() && self.paths.iter().any(|p| p.exists()))
+    }
+}
+
+/// Measures items again after a clean, and returns the ones that still have something in them.
+pub fn remeasure(items: Vec<Item>) -> Vec<Item> {
+    items
+        .into_par_iter()
+        .filter_map(|mut i| {
+            i.measure();
+            i.worth_showing().then_some(i)
+        })
+        .collect()
+}
+
+pub fn sort(items: &mut [Item]) {
+    items.sort_by(|a, b| a.group.cmp(&b.group).then(b.stats.bytes.cmp(&a.stats.bytes)));
+}
+
+/// Hands over each item as soon as it's measured. `ready` is called once everything except old projects and
+/// developer tools has been.
+/// Finding projects means reading most of the drive. A hard drive needs minutes for that, so there the last search is reused
+/// for a day unless `fresh` is set.
+pub fn scan(fresh: bool, found: &(dyn Fn(Item) + Sync), ready: &dyn Fn()) {
+    let deliver = |mut i: Item| {
         i.on_by_default = i.on;
         i.measure();
+        if i.worth_showing() {
+            found(i);
+        }
+    };
+    known().into_par_iter().for_each(deliver);
+    ready();
+    std::thread::scope(|s| {
+        // Asking Docker and pnpm whether they're here can take seconds, so nothing waits for them.
+        s.spawn(|| tools().into_iter().for_each(deliver));
+        scan_projects(fresh, &deliver);
     });
-    let admin = sys::is_admin();
-    items.retain(|i| i.build.is_none() || i.stats.bytes >= 1 << 20);
-    items.retain(|i| i.stats.bytes > 0 || matches!(i.special, Special::DiskCleanup | Special::Commands(_)) || (i.admin && !admin && i.paths.iter().any(|p| p.exists())));
-    items.sort_by(|a, b| a.group.cmp(&b.group).then(b.stats.bytes.cmp(&a.stats.bytes)));
-    items
+}
+
+fn scan_projects(fresh: bool, deliver: &(dyn Fn(Item) + Sync)) {
+    let days = Settings::load().stale_days;
+    let _turn = disk::turn();
+    let (saved, age) = saved_projects();
+    let known: Vec<Build> = saved.par_iter().flat_map(|d| projects::find(d, 0)).collect();
+    if sys::spins() && !fresh && age < Duration::from_secs(86400) {
+        from_builds(known, days, deliver);
+        return;
+    }
+    // The ones found last time come first, then a full look for new ones.
+    let caches: HashSet<PathBuf> = known.iter().filter(|b| b.kind == Kind::PyCache).map(|b| b.dir.clone()).collect();
+    let mut seen: HashSet<PathBuf> = known.iter().filter(|b| b.kind != Kind::PyCache).map(|b| b.dir.clone()).collect();
+    from_builds(known.into_iter().filter(|b| b.kind != Kind::PyCache).collect(), days, deliver);
+    let all: Vec<Build> = sys::search_roots().par_iter().flat_map(|d| projects::find(d, 10)).collect();
+    from_builds(all.iter().filter(|b| !seen.contains(&b.dir)).cloned().collect(), days, deliver);
+    seen.extend(caches);
+    seen.extend(all.into_iter().map(|b| b.dir));
+    let list: Vec<String> = seen.iter().filter(|d| d.is_dir()).map(|d| d.to_string_lossy().into_owned()).collect();
+    crate::config::write("projects.txt", &list.join("\n"));
+}
+
+/// Build folders from the last full search, and how long ago that was.
+fn saved_projects() -> (Vec<PathBuf>, Duration) {
+    let f = crate::config::data_file("projects.txt");
+    let age = std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    let list = std::fs::read_to_string(&f).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+    (list, age.unwrap_or(Duration::MAX))
+}
+
+/// The whole scan in one go, for the command line and the weekly clean.
+pub fn scan_all() -> Vec<Item> {
+    let out = std::sync::Mutex::new(vec![]);
+    scan(true, &|i| out.lock().unwrap_or_else(|e| e.into_inner()).push(i), &|| {});
+    let mut out = out.into_inner().unwrap_or_else(|e| e.into_inner());
+    sort(&mut out);
+    out
 }
 
 #[cfg(windows)]
@@ -380,13 +447,12 @@ fn tools() -> Vec<Item> {
     v
 }
 
-fn projects(stale_days: u64) -> Vec<Item> {
-    let found: Vec<Build> = sys::search_roots().par_iter().flat_map(|d| projects::find(d, 10)).collect();
+fn from_builds(found: Vec<Build>, stale_days: u64, deliver: &(dyn Fn(Item) + Sync)) {
     let (python, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|b| b.kind == Kind::PyCache);
-    let mut out = vec![item(DEV, "Python __pycache__", "Rebuilt when the code runs", python.into_iter().map(|b| b.dir).collect()).about(Topic::Python)];
-    out.par_extend(found
-        .into_par_iter()
-        .map(|b| {
+    if !python.is_empty() {
+        deliver(item(DEV, "Python __pycache__", "Rebuilt when the code runs", python.into_iter().map(|b| b.dir).collect()).about(Topic::Python));
+    }
+    found.into_par_iter().for_each(|b| {
             let days = projects::idle_days(&b);
             let when = match days {
                 0 => "Worked on today".to_string(),
@@ -416,9 +482,8 @@ fn projects(stale_days: u64) -> Vec<Item> {
                 Kind::Venv | Kind::PyCache => Topic::Python,
             }];
             i.build = Some(b);
-            i
-        }));
-    out
+            deliver(i);
+        });
 }
 
 #[cfg(test)]
@@ -461,7 +526,7 @@ mod tests {
         all[4].hold = true;
         all[4].build = Some(Build { kind: Kind::Rust, dir: "x".into() });
         all.iter_mut().for_each(|i| i.on_by_default = i.on);
-        let pick = |text: &str| match crate::command::parse(text) {
+        let pick = |text: &str| match crate::command::parse(text, &[]) {
             crate::command::Reply::Clean { want, avoid, .. } => {
                 let got = choose(&all, &want, &avoid);
                 assert!(got.iter().all(|i| i.on != i.hold)); // recent work is shown but not ticked
@@ -501,6 +566,27 @@ mod tests {
         for i in known() {
             assert!(i.special != Special::None || i.paths.iter().all(|p| disk::is_safe_root(p)), "{}", i.name);
             assert!(i.group != CHECK || !i.on, "{}", i.name);
+        }
+    }
+
+    /// Prints how long results take on this PC. BROOM_HDD=1 behaves as it would on a hard drive. Reads only.
+    #[test]
+    #[ignore]
+    fn how_long_a_scan_takes() {
+        for again in [true, false] {
+            let t = std::time::Instant::now();
+            let first = std::sync::OnceLock::new();
+            let n = std::sync::atomic::AtomicUsize::new(0);
+            scan(
+                again,
+                &|i| {
+                    println!("{:>8.2?}  {} ({} files)", t.elapsed(), i.name, i.stats.files);
+                    let _ = first.set(t.elapsed());
+                    n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                },
+                &|| println!("ready to use {:?}", t.elapsed()),
+            );
+            println!("first result {:?}, everything {:?}, {} items, looked for projects again: {again}", first.get(), t.elapsed(), n.into_inner());
         }
     }
 }

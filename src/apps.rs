@@ -1,34 +1,113 @@
-//! Windows apps: ones that haven't been opened in a long time, and preinstalled extras.
+//! Windows apps: everything installed, with icons and when each was last opened, plus preinstalled extras.
+use crate::names::Known;
 use crate::{disk, sys};
 use std::collections::HashMap;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use winreg::{RegKey, enums::*};
 
 const UNUSED_DAYS: u64 = 180;
 
-#[derive(Clone)]
-pub struct Unused {
-    pub name: String,
-    pub note: String,
-    pub bytes: u64,
-    uninstall: String,
-    publisher: String,
-    dir: PathBuf,
+pub type Picture = (usize, usize, Vec<u8>);
+
+/// The parts of the registry Broom reads and cleans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hive {
+    Machine,
+    /// Where 32-bit programs write.
+    Machine32,
+    User,
 }
 
-/// Something an uninstalled app left behind.
-pub struct Leftover {
-    pub path: PathBuf,
+impl Hive {
+    pub const ALL: [Hive; 3] = [Hive::Machine, Hive::Machine32, Hive::User];
+    fn view(self) -> u32 {
+        match self {
+            Hive::Machine => KEY_WOW64_64KEY,
+            Hive::Machine32 => KEY_WOW64_32KEY,
+            Hive::User => 0,
+        }
+    }
+    pub fn root(self) -> RegKey {
+        RegKey::predef(if self == Hive::User { HKEY_CURRENT_USER } else { HKEY_LOCAL_MACHINE })
+    }
+    pub fn read(self, path: &str) -> Option<RegKey> {
+        self.root().open_subkey_with_flags(path, KEY_READ | self.view()).ok()
+    }
+    pub fn write(self, path: &str) -> Option<RegKey> {
+        self.root().open_subkey_with_flags(path, KEY_ALL_ACCESS | self.view()).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// Listed in the registry, with its own uninstaller.
+    Desktop(Hive, String),
+    /// A Microsoft Store style package: full name, then family name.
+    Store(String, String),
+}
+
+#[derive(Clone, Debug)]
+pub struct AppInfo {
+    pub name: String,
+    pub publisher: String,
+    /// 0 when unknown.
     pub bytes: u64,
-    pub on: bool,
+    pub dir: Option<PathBuf>,
+    pub uninstall: String,
+    pub quiet: Option<String>,
+    pub place: Place,
+    pub last: Option<SystemTime>,
+    /// Runtimes, drivers and similar, which other programs rely on.
+    pub part: bool,
+    /// Windows or its maker doesn't allow removing it.
+    pub locked: bool,
+    icon: Option<(PathBuf, i32)>,
+    /// Colour behind a Store icon, for the ones drawn in plain white.
+    tile: Option<[u8; 3]>,
+}
+
+impl AppInfo {
+    #[cfg(test)]
+    pub fn test(name: &str, publisher: &str, uninstall: &str, dir: Option<PathBuf>, place: Place) -> AppInfo {
+        AppInfo { name: name.into(), publisher: publisher.into(), bytes: 0, dir, uninstall: uninstall.into(), quiet: None, place, last: None, part: false, locked: false, icon: None, tile: None }
+    }
+    pub fn id(&self) -> String {
+        match &self.place {
+            Place::Desktop(h, k) => format!("{h:?} {k}"),
+            Place::Store(full, _) => full.clone(),
+        }
+    }
+    pub fn known(&self) -> Known {
+        Known { name: self.name.clone(), publisher: self.publisher.clone(), part: self.part || self.locked }
+    }
+    fn idle_days(&self) -> Option<u64> {
+        self.last.map(|t| SystemTime::now().duration_since(t).unwrap_or_default().as_secs() / 86400)
+    }
+    /// Only when Windows has a record of it being opened long ago. No record proves nothing.
+    pub fn unused(&self) -> bool {
+        !self.part && !self.locked && self.idle_days().is_some_and(|d| d >= UNUSED_DAYS)
+    }
+    pub fn note(&self) -> String {
+        let when = match self.idle_days() {
+            _ if self.locked => "Part of Windows. Can't be removed".into(),
+            _ if self.part => "Other programs may need this".into(),
+            None => String::new(),
+            Some(0) => "Opened today".into(),
+            Some(1) => "Opened yesterday".into(),
+            Some(d @ 2..=59) => format!("Opened {d} days ago"),
+            Some(d) => format!("Last opened about {} months ago", d / 30),
+        };
+        [self.publisher.trim_end_matches('.'), &when].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ")
+    }
 }
 
 pub struct Extra {
     pub name: &'static str,
     pub note: &'static str,
     pub on: bool,
+    /// For its icon.
+    pub app: AppInfo,
 }
 
 /// Preinstalled extras that Windows works fine without. All can be reinstalled from the Microsoft Store.
@@ -63,27 +142,144 @@ const EXTRAS: [(&str, &str, &str); 27] = [
     ("king.com.CandyCrushSaga", "Candy Crush", "Game"),
 ];
 
-fn installed_packages() -> Vec<String> {
-    let out = sys::hidden("powershell").args(["-NoProfile", "-Command", "Get-AppxPackage | ForEach-Object Name"]).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_lowercase()).collect()).unwrap_or_default()
+/// One installed Store package.
+struct Package {
+    name: String,
+    full: String,
+    family: String,
+    dir: PathBuf,
+    fixed: bool,
+    system: bool,
+    /// The name on the Start menu. Empty for background parts.
+    shown: String,
 }
 
-pub fn extras() -> Vec<Extra> {
-    let have = installed_packages();
-    EXTRAS
-        .iter()
-        .filter(|e| have.contains(&e.0.to_lowercase()))
-        .map(|&(_, name, note)| Extra { name, note, on: false })
+fn packages() -> Vec<Package> {
+    // Tabs can't appear in any of these fields.
+    const SCRIPT: &str = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $n=@{}; Get-StartApps | Where-Object {$_.AppID -match '!'} | ForEach-Object { $f=$_.AppID.Split('!')[0]; if(-not $n[$f]){$n[$f]=$_.Name} }; \
+        Get-AppxPackage | Where-Object {-not $_.IsFramework} | ForEach-Object { @($_.Name,$_.PackageFullName,$_.PackageFamilyName,$_.InstallLocation,$_.NonRemovable,$_.SignatureKind,$n[$_.PackageFamilyName]) -join \"`t\" }";
+    let Ok(out) = sys::hidden("powershell").args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT]).output() else { return vec![] };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.trim_start_matches('\u{feff}').split('\t').collect();
+            let [name, full, family, dir, fixed, kind, shown] = f[..] else { return None };
+            Some(Package { name: name.into(), full: full.into(), family: family.into(), dir: dir.into(), fixed: fixed == "True", system: kind == "System", shown: shown.trim().into() })
+        })
         .collect()
 }
 
-/// Removes one app for this user. True when Windows no longer lists it.
-pub fn remove_extra(name: &str) -> bool {
-    let Some(e) = EXTRAS.iter().find(|e| e.1 == name) else { return false };
-    let script = format!("Get-AppxPackage -Name '{}' | Remove-AppxPackage", e.0);
-    let _ = sys::hidden("powershell").args(["-NoProfile", "-Command", &script]).output();
-    let have = installed_packages();
-    !have.is_empty() && !have.contains(&e.0.to_lowercase())
+/// The text between two marks, for the few values needed from an app's manifest.
+fn between<'a>(s: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    let s = &s[s.find(from)? + from.len()..];
+    Some(&s[..s.find(to)?])
+}
+
+fn store_app(p: &Package, opened: &HashMap<String, SystemTime>) -> AppInfo {
+    let xml = std::fs::read_to_string(p.dir.join("AppxManifest.xml")).unwrap_or_default();
+    let publisher = between(&xml, "<PublisherDisplayName>", "</").filter(|s| !s.starts_with("ms-resource")).unwrap_or_default().replace("&amp;", "&");
+    let logo = between(&xml, "Square44x44Logo=\"", "\"").or_else(|| between(&xml, "<Logo>", "</"));
+    let hex = between(&xml, "BackgroundColor=\"#", "\"").and_then(|h| u32::from_str_radix(h, 16).ok()).map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+    let family = format!("{}!", p.family.to_lowercase());
+    const NEEDED: [&str; 5] = ["microsoft.windowsstore", "microsoft.desktopappinstaller", "microsoft.sechealthui", "microsoft.storepurchaseapp", "microsoft.microsoftedge"];
+    let low = p.name.to_lowercase();
+    AppInfo {
+        name: if p.shown.is_empty() { p.name.clone() } else { p.shown.clone() },
+        publisher,
+        bytes: 0,
+        dir: Some(p.dir.clone()),
+        uninstall: String::new(),
+        quiet: None,
+        place: Place::Store(p.full.clone(), p.family.clone()),
+        last: opened.iter().filter(|(k, _)| k.starts_with(&family)).map(|x| *x.1).max().filter(|t| *t > SystemTime::UNIX_EPOCH),
+        part: false,
+        locked: p.fixed || NEEDED.iter().any(|n| low.starts_with(n)),
+        icon: logo.map(|l| (p.dir.join(l), 0)),
+        tile: hex,
+    }
+}
+
+/// The real file behind a manifest logo, which comes in several sizes with longer names.
+fn logo_file(named: &Path) -> Option<PathBuf> {
+    let stem = named.file_stem()?.to_string_lossy().to_lowercase();
+    let mut files: Vec<(usize, PathBuf)> = disk::children(named.parent()?)
+        .into_iter()
+        .filter_map(|(p, _)| {
+            let n = p.file_name()?.to_string_lossy().to_lowercase();
+            if !n.starts_with(&stem) || !n.ends_with(".png") || n.contains("contrast") || n.contains("lightunplated") {
+                return None;
+            }
+            let order = ["targetsize-48", "targetsize-64", "scale-200", "scale-150", "scale-100", "targetsize-32", "scale-400"];
+            Some((order.iter().position(|o| n.contains(o)).unwrap_or(9), p))
+        })
+        .collect();
+    files.sort();
+    files.into_iter().next().map(|f| f.1)
+}
+
+/// Reads one app's icon. Slow on a hard drive, so it's only asked for when the app is on screen.
+pub fn icon(app: &AppInfo) -> Option<Picture> {
+    if let Place::Store(..) = app.place {
+        let file = logo_file(&app.icon.as_ref()?.0)?;
+        let img = image::open(file).ok()?.thumbnail(48, 48).to_rgba8();
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let mut px = img.into_raw();
+        let solid = |p: &&[u8; 4]| p[3] > 100;
+        let white = px.as_chunks::<4>().0.iter().filter(solid).all(|p| p[..3].iter().all(|c| *c > 225));
+        if white {
+            // A white drawing would vanish on a light page.
+            let back = app.tile.unwrap_or([0, 103, 192]);
+            for p in px.as_chunks_mut::<4>().0 {
+                let a = p[3] as u32;
+                for c in 0..3 {
+                    p[c] = ((p[c] as u32 * a + back[c] as u32 * (255 - a)) / 255) as u8;
+                }
+                p[3] = 255;
+            }
+        }
+        return Some((w, h, px));
+    }
+    if let Some(p) = app.icon.as_ref().and_then(|(f, i)| sys::icon(f, *i)) {
+        return Some(p);
+    }
+    // No icon listed: use the program itself, or the copy Windows Installer keeps.
+    let name = plain(&app.name);
+    let mut found: Vec<PathBuf> = app.dir.iter().flat_map(|d| [d.clone(), d.join("bin")]).flat_map(|d| disk::children(&d)).map(|x| x.0).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))).collect();
+    found.retain(|p| !p.to_string_lossy().to_lowercase().contains("unins"));
+    found.sort_by_key(|p| !plain(&p.file_stem().unwrap_or_default().to_string_lossy()).starts_with(&name.chars().take(4).collect::<String>()));
+    if let Place::Desktop(_, key) = &app.place {
+        if key.starts_with('{') {
+            let kept = PathBuf::from(std::env::var_os("SystemRoot")?).join("Installer").join(key);
+            found.extend(disk::children(&kept).into_iter().map(|x| x.0));
+        }
+    }
+    found.iter().take(4).find_map(|p| sys::icon(p, 0))
+}
+
+/// Finds which of the usual extras are installed.
+fn extras_in(packages: &[Package], opened: &HashMap<String, SystemTime>) -> Vec<Extra> {
+    EXTRAS
+        .iter()
+        .filter_map(|&(id, name, note)| {
+            let p = packages.iter().find(|p| p.name.eq_ignore_ascii_case(id))?;
+            Some(Extra { name, note, on: false, app: store_app(p, opened) })
+        })
+        .collect()
+}
+
+pub fn remove_package(full: &str) -> bool {
+    if full.is_empty() || !full.chars().all(|c| c.is_ascii_alphanumeric() || "._-~".contains(c)) {
+        return false;
+    }
+    // Removes and checks in one go, because starting PowerShell twice takes longer than the removal.
+    let script = format!("Remove-AppxPackage -Package '{full}'; @(Get-AppxPackage | Where-Object PackageFullName -eq '{full}').Count");
+    sys::hidden("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+}
+
+pub fn package_installed(full: &str) -> bool {
+    let script = format!("@(Get-AppxPackage | Where-Object PackageFullName -eq '{}').Count", full.replace('\'', ""));
+    // Anything but a clear "0" counts as still here.
+    sys::hidden("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().map_or(true, |o| String::from_utf8_lossy(&o.stdout).trim() != "0")
 }
 
 fn rot13(s: &str) -> String {
@@ -127,124 +323,119 @@ fn folder_of(k: &RegKey) -> Option<PathBuf> {
         let exe = PathBuf::from(icon.rsplit_once(',').map_or(icon.as_str(), |x| x.0).trim_matches('"'));
         (exe.extension()?.eq_ignore_ascii_case("exe")).then(|| exe.parent().map(Path::to_path_buf))?
     };
-    let dir = text("InstallLocation").map(PathBuf::from).or_else(from_icon)?;
+    // The uninstaller's folder is the app's own only when the file is named like one. Launchers and Windows Installer also uninstall.
+    let from_uninstaller = || {
+        let exe = program_in(&text("UninstallString")?)?;
+        exe.file_name()?.to_string_lossy().to_lowercase().starts_with("unins").then(|| exe.parent().map(Path::to_path_buf))?
+    };
+    let dir = text("InstallLocation").map(PathBuf::from).filter(|d| d.is_dir()).or_else(from_icon).or_else(from_uninstaller)?;
     // A shared folder such as C:\Program Files or C:\Windows says nothing about one app.
     let shared = dir.components().count() < 4 && dir.parent().is_none_or(|p| p.parent().is_none());
     (dir.is_dir() && !shared && !dir.starts_with(std::env::var_os("SystemRoot").unwrap_or_default())).then_some(dir)
 }
 
-const UNINSTALL: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-const PLACES: [(winreg::HKEY, u32); 3] = [
-    (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY),
-    (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_32KEY),
-    (HKEY_CURRENT_USER, KEY_READ),
-];
+/// The program at the start of a command line.
+pub fn program_in(command: &str) -> Option<PathBuf> {
+    let c = command.trim();
+    if let Some(r) = c.strip_prefix('"') {
+        return r.split('"').next().map(PathBuf::from);
+    }
+    let end = c.to_ascii_lowercase().find(".exe")? + 4;
+    c.get(..end).map(PathBuf::from)
+}
 
-fn installed_names() -> Vec<String> {
-    let mut out = vec![];
-    for (root, flags) in PLACES {
-        let Ok(list) = RegKey::predef(root).open_subkey_with_flags(UNINSTALL, flags) else { continue };
-        out.extend(list.enum_keys().flatten().filter_map(|id| list.open_subkey(id).ok()?.get_value::<String, _>("DisplayName").ok()));
+pub const UNINSTALL: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+
+fn desktop_apps(opened: &HashMap<String, SystemTime>) -> Vec<AppInfo> {
+    // Nobody opens these, so "never opened" means nothing.
+    const PARTS: [&str; 20] = [
+        "redistributable", "runtime", "driver", "sdk", "update health", "webview", "framework", "library", "tools for", "launcher prerequisites", "antivirus", "security", "service", "host", "python", "git", "java",
+        "maintenance", "anticheat", "physx",
+    ];
+    let mut out: Vec<AppInfo> = vec![];
+    for hive in Hive::ALL {
+        let Some(list) = hive.read(UNINSTALL) else { continue };
+        for id in list.enum_keys().flatten() {
+            let Ok(k) = list.open_subkey(&id) else { continue };
+            let text = |n: &str| k.get_value::<String, _>(n).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let yes = |n: &str| k.get_value::<u32, _>(n).is_ok_and(|v| v == 1);
+            let (Some(name), Some(uninstall)) = (text("DisplayName"), text("UninstallString")) else { continue };
+            if yes("SystemComponent") || text("ParentKeyName").is_some() || name.eq_ignore_ascii_case("broom") || out.iter().any(|a| a.name == name) {
+                continue;
+            }
+            let dir = folder_of(&k);
+            let last = dir.as_ref().and_then(|d| {
+                let prefix = format!("{}\\", d.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase());
+                opened.iter().filter(|(p, _)| p.starts_with(&prefix)).map(|x| *x.1).max()
+            });
+            let low = name.to_lowercase();
+            let icon = text("DisplayIcon").map(|i| {
+                let i = i.replace('"', "");
+                match i.rsplit_once(',').and_then(|(f, n)| Some((f.trim().to_string(), n.trim().parse().ok()?))) {
+                    Some((f, n)) => (PathBuf::from(f), n),
+                    None => (PathBuf::from(i), 0),
+                }
+            });
+            out.push(AppInfo {
+                publisher: text("Publisher").unwrap_or_default(),
+                bytes: k.get_value::<u32, _>("EstimatedSize").map_or(0, |kb| kb as u64 * 1024),
+                quiet: text("QuietUninstallString"),
+                place: Place::Desktop(hive, id),
+                last: last.filter(|t| *t > SystemTime::UNIX_EPOCH),
+                part: PARTS.iter().any(|p| low.contains(p)),
+                locked: yes("NoRemove"),
+                tile: None,
+                name,
+                dir,
+                uninstall,
+                icon,
+            });
+        }
     }
     out
 }
 
+fn sorted(mut v: Vec<AppInfo>) -> Vec<AppInfo> {
+    v.sort_by_key(|a| a.name.to_lowercase());
+    v
+}
+
+/// The quick half of the list, straight from the registry.
+pub fn desktop() -> Vec<AppInfo> {
+    sorted(desktop_apps(&last_opened()))
+}
+
+/// Everything, including Store apps, plus the preinstalled extras. Asking Windows about Store apps takes a few seconds.
+pub fn all() -> (Vec<AppInfo>, Vec<Extra>) {
+    let opened = last_opened();
+    let (packages, mut apps) = (packages(), desktop_apps(&opened));
+    apps.extend(packages.iter().filter(|p| !p.system && !p.shown.is_empty()).map(|p| store_app(p, &opened)));
+    (sorted(apps), extras_in(&packages, &opened))
+}
+
+pub fn still_installed(app: &AppInfo) -> bool {
+    match &app.place {
+        Place::Desktop(h, key) => h.read(&format!("{UNINSTALL}\\{key}")).is_some_and(|k| k.get_value::<String, _>("DisplayName").is_ok()),
+        Place::Store(full, _) => package_installed(full),
+    }
+}
+
 /// "Packet Tracer 9.0.0 64Bit" and "PacketTracer" both become "packettracer".
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     name.to_lowercase()
         .split(|c: char| c.is_whitespace() || "()-_,".contains(c))
-        .filter(|w| !w.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()) && !["x64", "x86", "inc", "ltd", "llc", "corporation"].contains(w))
+        .filter(|w| !w.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()) && !["x64", "x86", "inc", "inc.", "ltd", "llc", "corporation"].contains(w))
         .flat_map(|w| w.chars().filter(|c| c.is_alphanumeric()))
         .collect()
 }
 
 /// Exact names only. A near match could belong to another app, so it isn't listed.
-fn is_leftover(folder: &str, parent: &str, app: &str, publisher: &str) -> bool {
+pub fn is_leftover(folder: &str, parent: &str, app: &str, publisher: &str) -> bool {
+    let app = app.split(" (").next().unwrap_or(app);
     let (f, p, a, v) = (plain(folder), plain(parent), plain(app), plain(publisher));
     // Many apps keep data in Publisher\App, where App drops the publisher's name.
     let short = a.strip_prefix(&v).filter(|s| !v.is_empty() && s.len() >= 3);
     a.len() >= 3 && f != v && (f == a || !v.is_empty() && p == v && (Some(f.as_str()) == short))
-}
-
-/// None while the app is still installed.
-pub fn leftovers(app: &Unused) -> Option<Vec<Leftover>> {
-    let names = installed_names();
-    // Another version of the same app would share these folders.
-    if names.iter().any(|n| *n == app.name || plain(n) == plain(&app.name)) {
-        return None;
-    }
-    let mut found: Vec<PathBuf> = vec![];
-    let var = |v: &str| std::env::var_os(v).map(PathBuf::from);
-    let low = var("LOCALAPPDATA").and_then(|l| l.parent().map(|p| p.join("LocalLow")));
-    let programs = var("LOCALAPPDATA").map(|l| l.join("Programs"));
-    for base in [var("APPDATA"), var("LOCALAPPDATA"), low, programs, var("ProgramData"), var("ProgramFiles"), var("ProgramFiles(x86)")].into_iter().flatten() {
-        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for (p, m) in disk::children(&base) {
-            if !m.is_dir() || disk::is_link(&m) {
-                continue;
-            }
-            if is_leftover(&name(&p), "", &app.name, &app.publisher) {
-                found.push(p);
-            } else if plain(&name(&p)) == plain(&app.publisher) {
-                found.extend(
-                    disk::children(&p).into_iter().filter(|(c, m)| m.is_dir() && is_leftover(&name(c), &name(&p), &app.name, &app.publisher)).map(|x| x.0),
-                );
-            }
-        }
-    }
-    if app.dir.is_dir() && is_leftover(&app.dir.file_name().unwrap_or_default().to_string_lossy(), "", &app.name, &app.publisher) {
-        found.push(app.dir.clone());
-    }
-    for menu in [var("APPDATA"), var("ProgramData")].into_iter().flatten().map(|d| d.join("Microsoft\\Windows\\Start Menu\\Programs")) {
-        found.extend(disk::children(&menu).into_iter().map(|x| x.0).filter(|p| plain(&p.file_stem().unwrap_or_default().to_string_lossy()) == plain(&app.name)));
-    }
-    found.sort();
-    found.dedup();
-    found.retain(|p| disk::is_safe_root(p));
-    Some(found.into_iter().map(|path| Leftover { bytes: disk::measure(&path, &Default::default()).bytes, path, on: true }).collect())
-}
-
-pub fn unused() -> Vec<Unused> {
-    // Parts other programs rely on. Nobody opens these, so "never opened" means nothing.
-    const PARTS: [&str; 17] = [
-        "redistributable", "runtime", "driver", "sdk", "update", "webview", "framework", "library", "tools for", "launcher prerequisites",
-        "antivirus", "security", "service", "host", "python", "git", "java",
-    ];
-    let opened = last_opened();
-    if opened.is_empty() {
-        return vec![]; // history is off, so nothing can be said
-    }
-    let mut out: Vec<Unused> = vec![];
-    for (root, flags) in PLACES {
-        let Ok(list) = RegKey::predef(root).open_subkey_with_flags(UNINSTALL, flags) else { continue };
-        for id in list.enum_keys().flatten() {
-            let Ok(k) = list.open_subkey(&id) else { continue };
-            let (Ok(name), Ok(uninstall)) = (k.get_value::<String, _>("DisplayName"), k.get_value::<String, _>("UninstallString")) else { continue };
-            let hidden = k.get_value::<u32, _>("SystemComponent").is_ok_and(|v| v == 1) || k.get_value::<String, _>("ParentKeyName").is_ok();
-            let low = name.to_lowercase();
-            if hidden || low == "broom" || PARTS.iter().any(|p| low.contains(p)) || out.iter().any(|a| a.name == name) {
-                continue;
-            }
-            let Some(dir) = folder_of(&k) else { continue };
-            let prefix = format!("{}\\", dir.to_string_lossy().trim_end_matches('\\').to_lowercase());
-            let Some(last) = opened.iter().filter(|(p, _)| p.starts_with(&prefix)).map(|x| *x.1).max() else {
-                continue; // no record either way, so don't accuse it
-            };
-            let days = SystemTime::now().duration_since(last).unwrap_or_default().as_secs() / 86400;
-            if last > SystemTime::UNIX_EPOCH && days >= UNUSED_DAYS {
-                let bytes = k.get_value::<u32, _>("EstimatedSize").map_or(0, |kb| kb as u64 * 1024);
-                out.push(Unused { name, note: format!("Last opened about {} months ago", days / 30), bytes, uninstall, publisher: k.get_value("Publisher").unwrap_or_default(), dir });
-            }
-        }
-    }
-    out.sort_by(|a, b| b.bytes.cmp(&a.bytes));
-    out
-}
-
-/// Starts the app's own uninstaller, the same one Windows Settings uses.
-pub fn uninstall(app: &Unused) -> bool {
-    // The outer quotes are for cmd, which then reads the command exactly as the app registered it.
-    sys::hidden("cmd").raw_arg(format!("/D /S /C \"{}\"", app.uninstall)).spawn().is_ok()
 }
 
 #[cfg(test)]
@@ -257,15 +448,31 @@ mod tests {
             assert!(EXTRAS.iter().all(|e| !e.0.to_lowercase().contains(keep)), "{keep}");
         }
         assert!(EXTRAS.iter().all(|e| e.0.chars().all(|c| c.is_alphanumeric() || c == '.')));
-        assert!(!remove_extra("Microsoft Store"));
+        assert!(!remove_package("x'; Get-Process") && !remove_package(""));
     }
 
     /// Prints what this PC would show. Changes nothing.
     #[test]
     #[ignore]
     fn show_this_pc() {
-        unused().iter().for_each(|a| println!("unused: {} | {} | {} MB", a.name, a.note, a.bytes >> 20));
-        extras().iter().for_each(|e| println!("extra: {}", e.name));
+        let t = std::time::Instant::now();
+        let quick = desktop();
+        println!("{} desktop apps in {:?}", quick.len(), t.elapsed());
+        let (apps, extras) = all();
+        println!("{} apps in {:?}", apps.len(), t.elapsed());
+        let t = std::time::Instant::now();
+        for a in &apps {
+            println!("{}{}{} | {} | {} MB | {:?}", if icon(a).is_some() { "" } else { "[no icon] " }, if a.unused() { "[unused] " } else { "" }, a.name, a.note(), a.bytes >> 20, a.dir);
+        }
+        println!("icons in {:?}", t.elapsed());
+        extras.iter().for_each(|e| println!("extra: {}", e.name));
+    }
+
+    #[test]
+    fn finds_the_program_in_a_command() {
+        assert_eq!(program_in("\"C:\\A b\\u.exe\" /S"), Some("C:\\A b\\u.exe".into()));
+        assert_eq!(program_in("C:\\A b\\Unins.EXE /x \"y.exe\""), Some("C:\\A b\\Unins.EXE".into()));
+        assert_eq!(program_in("rundll32 x"), None);
     }
 
     #[test]

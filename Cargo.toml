@@ -1,6 +1,6 @@
 [package]
 name = "broom"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "Frees disk space: tell it what to clean, check the plan, then approve it"
 license = "MIT"
@@ -10,12 +10,13 @@ repository = "https://github.com/Eiza-1/broom"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rayon = "1"
+serde_json = "1"
 sha2 = "0.10"
 trash = "5"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Registry", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Ioctl", "Win32_System_IO"] }
 winreg = "0.55"
 
 [target.'cfg(not(windows))'.dependencies]
@@ -28,8 +29,13 @@ winresource = "0.1"
 [profile.release]
 opt-level = "z"
 lto = "thin"
-panic = "abort"
 strip = true
+
+# Drawing happens many times a second, so speed matters more than size here.
+[profile.release.package.epaint]
+opt-level = 3
+[profile.release.package.egui]
+opt-level = 3
 
 # Photo decoding is unusably slow without this.
 [profile.dev.package.image]
