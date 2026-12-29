@@ -5,7 +5,7 @@
   --wall:#0b6248;--deep:#074836;--lit:#167458;--glove:#ffc736;--dark:#10291f;
   --floor:light-dark(#ecf3e8,#14241d);--raised:light-dark(#fafdf8,#22382e);--ink:light-dark(#10291f,#e6f0e8);
   --soft:light-dark(#465f52,#a3bbae);--line:light-dark(#cbd9cc,#30493d);
-  --sys:#5c8cff;--app:#f596b8;--dev:#ffc736;--prj:#f58640;--chk:#bec8be;
+  --sys:#7c8eac;--app:#cc7c7c;--dev:#e2ac4e;--prj:#c86838;--chk:#cac0a4;--line-art:#221612;
   --gutter:max(5vw,20px);
 }
 *{box-sizing:border-box;min-width:0}
@@ -49,13 +49,14 @@ h1{font-size:clamp(2.7rem,7.2vw,5.9rem);line-height:.98;letter-spacing:-.02em;ma
 .piles{flex:1;display:flex;align-items:flex-end;justify-content:space-between}
 .pile{--w:calc(clamp(56px,7.6vw,118px)*var(--s));width:max(var(--w),74px);border:0;background:none;padding:0;position:relative;color:var(--ink)}
 .pile svg{display:block;width:var(--w);margin:0 auto;overflow:visible;transform-origin:50% 100%;transition:transform .7s ease-in}
-.pile:hover path{stroke:#fff;stroke-width:4;paint-order:stroke}
+.pile path,.kinds path{stroke:var(--line-art);stroke-width:7;stroke-linejoin:round}
+.pile:hover path{stroke:#fff}
 .pile.gone svg{transform:scale(0)}
 .pile span,.pile b{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
 .pile span{top:calc(100% + 22px);color:var(--soft);font-size:.95rem;line-height:1}
 .pile b{top:calc(100% + 43px);font-size:1.25rem}
 .sys svg{fill:var(--sys)}.app svg{fill:var(--app)}.dev svg{fill:var(--dev)}.prj svg{fill:var(--prj)}.chk svg{fill:var(--chk)}
-.speck{fill:var(--dark);opacity:.28}
+.speck{fill:var(--line-art);opacity:.4}
 .floor{padding:84px var(--gutter) 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:140px}
 .floor button{border:1.5px solid var(--soft);background:var(--raised);border-radius:10px;padding:9px 16px}
 .floor button:hover{border-color:var(--ink)}
@@ -72,7 +73,7 @@ dd{color:var(--soft);padding-left:19px}
 .kinds{list-style:none;margin-top:30px}
 .kinds li{display:grid;grid-template-columns:clamp(64px,9vw,120px) 1fr;gap:clamp(18px,3vw,44px);align-items:end;border-bottom:10px solid var(--line)}
 .kinds li+li{margin-top:30px}
-.kinds svg{display:block;width:100%}
+.kinds svg{display:block;width:100%;overflow:visible}
 .kinds div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:6px 32px;align-items:baseline;padding-bottom:18px}
 .kinds h3{font-size:clamp(1.35rem,2.2vw,1.8rem)}
 .more{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(24px,4vw,56px);margin-top:56px}
